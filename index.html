@@ -47,6 +47,14 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    cursor: grab;
+    touch-action: none;
+  }
+
+  body.is-dragging {
+    cursor: grabbing;
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   body::after {
@@ -142,6 +150,7 @@
     -webkit-appearance: none;
     appearance: none;
     -webkit-tap-highlight-color: transparent;
+    perspective: 900px;
     animation: rise 1.25s .28s cubic-bezier(.22, .61, .36, 1) both;
   }
 
@@ -155,13 +164,31 @@
     display: flex;
     align-items: baseline;
     justify-content: flex-start;
+    transform-origin: 50% 62%;
+    transition: transform .22s cubic-bezier(.4, 0, .2, 1), opacity .22s ease;
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+  }
+
+  .count.is-switching .count-main {
+    opacity: 0;
+    transform: rotateX(82deg) translateY(6px) scale(.99);
+  }
+
+  .phrase {
+    transition: opacity .2s ease, transform .2s ease;
+  }
+
+  .phrase.is-fading {
+    opacity: 0;
+    transform: translateY(-4px);
   }
 
   .clock {
     margin-left: clamp(8px, 1vw, 16px);
     color: #ffe0f0;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-    font-size: clamp(1.5rem, 3.1vw, 3.5rem);
+    font-size: clamp(1.3rem, 2.4vw, 2.8rem);
     font-weight: 400;
     font-variant-numeric: tabular-nums;
     letter-spacing: .015em;
@@ -175,7 +202,7 @@
   .count[data-digits="3"] { --number-size: clamp(7.5rem, 13.5vw, 15rem); }
   .count[data-digits="4"] { --number-size: clamp(6.3rem, 11vw, 12.5rem); }
 
-  #days {
+  #count-value {
     display: inline-block;
     font-family: "Fraunces", Georgia, "Times New Roman", serif;
     font-size: var(--number-size);
@@ -194,13 +221,15 @@
     text-shadow: 0 30px 80px rgba(0, 0, 0, .55);
   }
 
-  .count.is-new #days {
+  .count.is-new #count-value {
     animation: day-change 1.2s cubic-bezier(.22, .61, .36, 1);
   }
 
   .unit {
+    flex: none;
     margin-left: clamp(10px, 1.5vw, 22px);
     padding-bottom: clamp(7px, 1.7vh, 16px);
+    white-space: nowrap;
     color: #ffc2e4;
     font-size: clamp(14px, 1.28vw, 20px);
     font-weight: 500;
@@ -413,6 +442,14 @@
       font-size: clamp(1.15rem, 4.6vw, 1.6rem);
     }
 
+    .count.is-precise #count-value {
+      font-size: clamp(3.6rem, 26vw, 6.5rem);
+    }
+
+    .count[data-digits="4"].is-precise #count-value {
+      font-size: clamp(2.8rem, 20vw, 5rem);
+    }
+
     .unit {
       margin-left: clamp(8px, 2.4vw, 14px);
       padding-bottom: clamp(6px, 1.3vh, 12px);
@@ -425,7 +462,8 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .phrase, .count, .count.is-new #days, .code-state i { animation: none; }
+    .phrase, .count, .count.is-new #count-value, .code-state i { animation: none; }
+    .count-main, .phrase { transition-duration: .12s; }
     .code-track { animation-duration: 150s; }
   }
 </style>
@@ -450,7 +488,7 @@
       <span class="phrase" id="phrase">我们在一起的第</span>
       <button class="count" id="count" type="button" data-digits="1" aria-pressed="false">
         <span class="count-main">
-          <span id="days">1</span><span class="unit">天</span>
+          <span id="count-value">1</span><span class="unit" id="unit">天</span>
           <span class="clock" id="clock" hidden>00:00:00</span>
         </span>
       </button>
@@ -467,9 +505,10 @@
       const START_MINUTE = 56;
       const START_SECOND = 27;
 
-      const daysEl = document.getElementById("days");
+      const valueEl = document.getElementById("count-value");
       const countEl = document.getElementById("count");
       const phraseEl = document.getElementById("phrase");
+      const unitEl = document.getElementById("unit");
       const clockEl = document.getElementById("clock");
       const startTime = new Date(
         START_YEAR,
@@ -479,28 +518,31 @@
         START_MINUTE,
         START_SECOND
       );
+      const startDateUTC = Date.UTC(START_YEAR, START_MONTH, START_DAY);
       let preciseMode = false;
       let preciseTimer = 0;
+      let switching = false;
 
       function elapsedSinceStart(date) {
         return Math.max(0, date.getTime() - startTime.getTime());
       }
 
       function dayNumber(date) {
-        return Math.max(1, Math.floor(elapsedSinceStart(date) / 86400000) + 1);
+        const todayUTC = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+        return Math.max(1, Math.round((todayUTC - startDateUTC) / 86400000) + 1);
       }
 
       function render(animate) {
         const now = new Date();
         const total = dayNumber(now);
-        const exactDays = Math.max(0, Math.floor(elapsedSinceStart(now) / 86400000));
-        const text = String(preciseMode ? exactDays : total);
-        const changed = daysEl.textContent !== text;
+        const totalHours = Math.floor(elapsedSinceStart(now) / 3600000);
+        const text = String(preciseMode ? totalHours : total);
+        const changed = valueEl.textContent !== text;
 
-        daysEl.textContent = text;
+        valueEl.textContent = text;
         countEl.dataset.digits = text.length;
         document.title = preciseMode
-          ? `我们已经在一起 ${exactDays} 天`
+          ? `我们已经在一起 ${totalHours} 小时`
           : `我们在一起的第 ${total} 天`;
 
         if (changed && animate) {
@@ -518,62 +560,74 @@
         const now = new Date();
         const elapsed = elapsedSinceStart(now);
         const totalSeconds = Math.floor(elapsed / 1000);
-        const days = Math.floor(totalSeconds / 86400);
-        const hours = Math.floor((totalSeconds % 86400) / 3600);
+        const totalHours = Math.floor(totalSeconds / 3600);
         const minutes = Math.floor((totalSeconds % 3600) / 60);
         const seconds = totalSeconds % 60;
 
         clockEl.textContent =
-          pad2(hours) + ":" + pad2(minutes) + ":" + pad2(seconds);
+          pad2(minutes) + " 分 " + pad2(seconds) + " 秒";
 
-        if (preciseMode && daysEl.textContent !== String(days)) {
-          daysEl.textContent = String(days);
-          countEl.dataset.digits = String(days).length;
+        if (preciseMode && valueEl.textContent !== String(totalHours)) {
+          valueEl.textContent = String(totalHours);
+          countEl.dataset.digits = String(totalHours).length;
         }
       }
 
       function setPreciseOpen(open) {
-        if (open === preciseMode) return;
+        if (open === preciseMode || switching) return;
 
-        preciseMode = open;
-        countEl.classList.toggle("is-precise", open);
-        countEl.setAttribute("aria-pressed", String(open));
-        phraseEl.textContent = open ? "我们已经在一起" : "我们在一起的第";
-        clockEl.hidden = !open;
+        switching = true;
+        countEl.classList.add("is-switching");
+        phraseEl.classList.add("is-fading");
 
-        render(false);
+        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const delay = reduce ? 130 : 230;
 
-        if (open) {
-          renderPrecise();
-          if (!preciseTimer) {
-            preciseTimer = window.setInterval(renderPrecise, 1000);
+        window.setTimeout(() => {
+          preciseMode = open;
+          countEl.classList.toggle("is-precise", open);
+          countEl.setAttribute("aria-pressed", String(open));
+          phraseEl.textContent = open ? "我们已经在一起" : "我们在一起的第";
+          unitEl.textContent = open ? "小时" : "天";
+          clockEl.hidden = !open;
+          render(false);
+
+          if (open) {
+            renderPrecise();
+            if (!preciseTimer) {
+              preciseTimer = window.setInterval(renderPrecise, 1000);
+            }
+          } else if (preciseTimer) {
+            window.clearInterval(preciseTimer);
+            preciseTimer = 0;
           }
-        } else if (preciseTimer) {
-          window.clearInterval(preciseTimer);
-          preciseTimer = 0;
-        }
+
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
+              countEl.classList.remove("is-switching");
+              phraseEl.classList.remove("is-fading");
+              switching = false;
+            });
+          });
+        }, delay);
       }
 
       countEl.addEventListener("click", () => {
         setPreciseOpen(!preciseMode);
       });
 
-      function scheduleDayChange() {
-        const now = Date.now();
-        const elapsed = Math.max(0, now - startTime.getTime());
-        const boundary =
-          startTime.getTime() + (Math.floor(elapsed / 86400000) + 1) * 86400000;
-        const delay = Math.max(1000, boundary - now + 1000);
-
+      function scheduleMidnight() {
+        const now = new Date();
+        const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
         window.setTimeout(() => {
           render(true);
           if (preciseMode) renderPrecise();
-          scheduleDayChange();
-        }, delay);
+          scheduleMidnight();
+        }, next.getTime() - now.getTime());
       }
 
       render(false);
-      scheduleDayChange();
+      scheduleMidnight();
       window.setInterval(() => render(true), 60000);
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
@@ -638,6 +692,11 @@
       let reduced = motionQuery.matches;
       let resizeTimer = 0;
       let dprQuery = null;
+      let manualRotation = 0;
+      let spinVelocity = 0;
+      let dragging = false;
+      let dragX = 0;
+      let dragTime = 0;
 
       function makeGlow(rgb) {
         const size = 64;
@@ -898,7 +957,7 @@
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, glTexture);
         gl.uniform1f(glUniforms.time, t);
-        gl.uniform1f(glUniforms.rot, rotationAngle(t));
+        gl.uniform1f(glUniforms.rot, rotationAngle(t) + manualRotation);
         gl.bindBuffer(gl.ARRAY_BUFFER, glBuffer);
         gl.drawArrays(gl.POINTS, 0, glCount);
       }
@@ -1472,7 +1531,7 @@
 
       function drawTree(t, target) {
         const out = target || ctx;
-        const rot = rotationAngle(t);
+        const rot = rotationAngle(t) + manualRotation;
         const cosR = Math.cos(rot);
         const sinR = Math.sin(rot);
         const camera = tree.w * 2.6;
@@ -1513,7 +1572,7 @@
 
       function drawGlints(t, target) {
         const out = target || ctx;
-        const rot = rotationAngle(t);
+        const rot = rotationAngle(t) + manualRotation;
         const cosR = Math.cos(rot);
         const sinR = Math.sin(rot);
         const camera = tree.w * 2.6;
@@ -1601,6 +1660,12 @@
         const motion = reduced ? 0.32 : 1;
         const lightT = t * motion;
 
+        if (!dragging && spinVelocity) {
+          manualRotation += spinVelocity * dt;
+          spinVelocity *= Math.pow(0.92, dt * 60);
+          if (Math.abs(spinVelocity) < 0.002) spinVelocity = 0;
+        }
+
         if (webglTree) renderWebGL(t);
 
         ctx.clearRect(0, 0, width, height);
@@ -1644,7 +1709,7 @@
           if (live) {
             const count = points.length + glints.length;
             live.textContent =
-              "rot " + rotationAngle(elapsed).toFixed(2) + " rad · " +
+              "rot " + (rotationAngle(elapsed) + manualRotation).toFixed(2) + " rad · " +
               count.toLocaleString("en-US") + " pts";
           }
         }
@@ -1680,6 +1745,57 @@
           raf = window.requestAnimationFrame(tick);
         }
       });
+
+      const dragSensitivity = 0.008;
+
+      function isInteractiveTarget(target) {
+        return !!(target && target.closest &&
+          target.closest("button, a, input, textarea, select, [role='button']"));
+      }
+
+      document.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0 || event.isPrimary === false) return;
+        if (isInteractiveTarget(event.target)) return;
+
+        dragging = true;
+        dragX = event.clientX;
+        dragTime = performance.now();
+        spinVelocity = 0;
+        document.body.classList.add("is-dragging");
+
+        try {
+          if (event.target && event.target.setPointerCapture) {
+            event.target.setPointerCapture(event.pointerId);
+          }
+        } catch (err) {
+          // 触摸设备不支持捕获时忽略，仍可正常拖动。
+        }
+      }, { passive: true });
+
+      window.addEventListener("pointermove", (event) => {
+        if (!dragging) return;
+
+        const now = performance.now();
+        const dx = event.clientX - dragX;
+        const dt = Math.max(8, now - dragTime) / 1000;
+        dragX = event.clientX;
+        dragTime = now;
+
+        const delta = dx * dragSensitivity;
+        manualRotation += delta;
+        spinVelocity = Math.max(-6, Math.min(6, delta / dt));
+        if (event.cancelable) event.preventDefault();
+      }, { passive: false });
+
+      function endDrag() {
+        if (!dragging) return;
+        dragging = false;
+        document.body.classList.remove("is-dragging");
+      }
+
+      window.addEventListener("pointerup", endDrag);
+      window.addEventListener("pointercancel", endDrag);
+      window.addEventListener("blur", endDrag);
 
       if (typeof motionQuery.addEventListener === "function") {
         motionQuery.addEventListener("change", onMotionChange);
