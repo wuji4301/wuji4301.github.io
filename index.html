@@ -348,6 +348,42 @@
     white-space: nowrap;
   }
 
+  .secret-message {
+    position: fixed;
+    left: 50%;
+    bottom: clamp(46px, 9vh, 96px);
+    z-index: 6;
+    padding: 11px 24px;
+    overflow: hidden;
+    color: #ffe1ef;
+    background: linear-gradient(180deg, rgba(10, 4, 12, .82), rgba(10, 4, 12, .46));
+    border: 1px solid rgba(255, 150, 210, .18);
+    border-radius: 999px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .28);
+    font-family: "Songti SC", "Noto Serif CJK SC", "STSong", Georgia, serif;
+    font-size: clamp(13px, 1.25vw, 17px);
+    letter-spacing: .18em;
+    line-height: 1;
+    white-space: nowrap;
+    text-shadow: 0 0 20px rgba(255, 110, 190, .5);
+    opacity: 0;
+    filter: blur(4px);
+    transform: translate(-50%, 14px) scale(.97);
+    transition:
+      opacity .5s cubic-bezier(.22, .61, .36, 1),
+      transform .5s cubic-bezier(.22, .61, .36, 1),
+      filter .5s cubic-bezier(.22, .61, .36, 1);
+    pointer-events: none;
+  }
+
+  .secret-message.is-visible {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate(-50%, 0) scale(1);
+  }
+
+  .secret-message[hidden] { display: none; }
+
   @keyframes codeFlow {
     from { transform: translateY(0); }
     to   { transform: translateY(-50%); }
@@ -412,6 +448,14 @@
 
     .code-foot { display: none; }
 
+    .secret-message {
+      bottom: 4vh;
+      max-width: calc(100vw - 32px);
+      padding: 9px 16px;
+      font-size: 13px;
+      letter-spacing: .12em;
+    }
+
     .together {
       align-items: center;
       width: 100%;
@@ -464,6 +508,7 @@
   @media (prefers-reduced-motion: reduce) {
     .phrase, .count, .count.is-new #count-value, .code-state i { animation: none; }
     .count-main, .phrase { transition-duration: .12s; }
+    .secret-message { transition-duration: .15s; }
     .code-track { animation-duration: 150s; }
   }
 </style>
@@ -494,6 +539,10 @@
       </button>
     </h1>
   </main>
+
+  <div class="secret-message" id="secret-message" role="status" aria-live="polite" hidden>
+    <span>好嘛，我不急了，慢慢来</span>
+  </div>
 
   <script>
     (() => {
@@ -697,6 +746,15 @@
       let dragging = false;
       let dragX = 0;
       let dragTime = 0;
+      let dragStartX = 0;
+      let dragStartY = 0;
+      let dragStartTime = 0;
+      let dragMoved = false;
+      let treeTapCount = 0;
+      let lastTreeTap = 0;
+      let secretTimer = 0;
+      let secretHideTimer = 0;
+      const secretEl = document.getElementById("secret-message");
 
       function makeGlow(rgb) {
         const size = 64;
@@ -1753,13 +1811,72 @@
           target.closest("button, a, input, textarea, select, [role='button']"));
       }
 
+      function isTreePoint(x, y) {
+        if (!tree.h) return false;
+
+        const pad = Math.max(24, tree.w * 0.06);
+        if (y < tree.top - pad || y > tree.baseY + pad) return false;
+
+        const yNorm = Math.max(0, Math.min(1, (y - tree.top) / tree.h));
+        const half = (tree.w / 2) * Math.pow(yNorm, 0.7) + pad;
+        return Math.abs(x - tree.cx) <= half;
+      }
+
+      function resetTreeTaps() {
+        treeTapCount = 0;
+        lastTreeTap = 0;
+      }
+
+      function registerTreeTap() {
+        const now = performance.now();
+        if (now - lastTreeTap > 1500) treeTapCount = 0;
+
+        treeTapCount += 1;
+        lastTreeTap = now;
+
+        if (treeTapCount >= 9) {
+          treeTapCount = 0;
+          lastTreeTap = 0;
+          showSecretMessage();
+        }
+      }
+
+      function showSecretMessage() {
+        if (!secretEl) return;
+
+        window.clearTimeout(secretTimer);
+        window.clearTimeout(secretHideTimer);
+        secretEl.hidden = false;
+        secretEl.classList.remove("is-visible");
+        void secretEl.offsetWidth;
+        window.requestAnimationFrame(() => {
+          secretEl.classList.add("is-visible");
+        });
+
+        secretTimer = window.setTimeout(() => {
+          secretEl.classList.remove("is-visible");
+          secretHideTimer = window.setTimeout(() => {
+            secretEl.hidden = true;
+          }, reduced ? 200 : 520);
+        }, 4500);
+      }
+
       document.addEventListener("pointerdown", (event) => {
         if (event.button !== 0 || event.isPrimary === false) return;
-        if (isInteractiveTarget(event.target)) return;
+        if (isInteractiveTarget(event.target)) {
+          resetTreeTaps();
+          return;
+        }
+
+        if (!isTreePoint(event.clientX, event.clientY)) resetTreeTaps();
 
         dragging = true;
         dragX = event.clientX;
         dragTime = performance.now();
+        dragStartX = event.clientX;
+        dragStartY = event.clientY;
+        dragStartTime = performance.now();
+        dragMoved = false;
         spinVelocity = 0;
         document.body.classList.add("is-dragging");
 
@@ -1775,6 +1892,12 @@
       window.addEventListener("pointermove", (event) => {
         if (!dragging) return;
 
+        if (!dragMoved &&
+            Math.hypot(event.clientX - dragStartX, event.clientY - dragStartY) > 6) {
+          dragMoved = true;
+          resetTreeTaps();
+        }
+
         const now = performance.now();
         const dx = event.clientX - dragX;
         const dt = Math.max(8, now - dragTime) / 1000;
@@ -1787,10 +1910,26 @@
         if (event.cancelable) event.preventDefault();
       }, { passive: false });
 
-      function endDrag() {
+      function endDrag(event) {
         if (!dragging) return;
+
         dragging = false;
         document.body.classList.remove("is-dragging");
+
+        if (!event || event.type !== "pointerup" || typeof event.clientX !== "number") {
+          resetTreeTaps();
+          return;
+        }
+
+        const duration = performance.now() - dragStartTime;
+        const onTree = isTreePoint(event.clientX, event.clientY);
+
+        if (!dragMoved && duration < 500 && onTree) {
+          spinVelocity = 0;
+          registerTreeTap();
+        } else {
+          resetTreeTaps();
+        }
       }
 
       window.addEventListener("pointerup", endDrag);
