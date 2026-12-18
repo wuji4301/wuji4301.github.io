@@ -17,7 +17,13 @@
   }
 
   :root {
-    --night: #050208;
+    --bg-a: #020104;
+    --bg-b: #050108;
+    --bg-c: #09020d;
+    --glow-warm: 255, 100, 187;
+    --glow-cool: 139, 86, 173;
+    --glow-low: 255, 118, 194;
+    --vignette: 2, 0, 4;
     --ink: #fff5fb;
     --muted: #d9b8cc;
     --pink: #ff93d1;
@@ -29,7 +35,7 @@
 
   html {
     height: 100%;
-    background: var(--night);
+    background: var(--bg-b);
   }
 
   body {
@@ -37,10 +43,10 @@
     margin: 0;
     overflow: hidden;
     background:
-      radial-gradient(46% 56% at 73% 78%, rgba(255, 100, 187, .11) 0%, rgba(255, 100, 187, 0) 70%),
-      radial-gradient(52% 60% at 10% 8%, rgba(139, 86, 173, .075) 0%, rgba(139, 86, 173, 0) 72%),
-      radial-gradient(78% 58% at 50% 112%, rgba(255, 118, 194, .045) 0%, rgba(255, 118, 194, 0) 64%),
-      linear-gradient(180deg, #020104 0%, #050108 48%, #09020d 100%);
+      radial-gradient(46% 56% at 73% 78%, rgba(var(--glow-warm), .12) 0%, rgba(var(--glow-warm), 0) 70%),
+      radial-gradient(52% 60% at 10% 8%, rgba(var(--glow-cool), .1) 0%, rgba(var(--glow-cool), 0) 72%),
+      radial-gradient(78% 58% at 50% 112%, rgba(var(--glow-low), .06) 0%, rgba(var(--glow-low), 0) 64%),
+      linear-gradient(180deg, var(--bg-a) 0%, var(--bg-b) 48%, var(--bg-c) 100%);
     color: var(--ink);
     font-family: "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC",
                  "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
@@ -64,7 +70,7 @@
     z-index: 2;
     pointer-events: none;
     background:
-      radial-gradient(122% 104% at 50% 44%, transparent 32%, rgba(2, 0, 4, .22) 68%, rgba(2, 0, 4, .72) 100%),
+      radial-gradient(122% 104% at 50% 44%, transparent 32%, rgba(var(--vignette), .22) 68%, rgba(var(--vignette), .72) 100%),
       linear-gradient(180deg, rgba(0, 0, 0, .28) 0%, transparent 16%, transparent 76%, rgba(0, 0, 0, .42) 100%);
   }
 
@@ -547,6 +553,84 @@
   <script>
     (() => {
       // 第一天：2026 年 11 月 20 日 16:56:27。之后每天自动加一。
+      // 背景色随本地时间平滑流动：深夜蓝紫 → 黎明玫瑰 → 白天冷蓝 → 黄昏暖红。
+      const BG_KEYS = [
+        { h: 0, a: [3, 2, 9], b: [6, 3, 14], c: [11, 5, 22], warm: [255, 108, 190], cool: [96, 88, 172], low: [124, 88, 176], vig: [2, 0, 4] },
+        { h: 4.5, a: [5, 8, 22], b: [12, 12, 31], c: [27, 19, 43], warm: [255, 124, 160], cool: [112, 120, 220], low: [158, 108, 194], vig: [4, 3, 12] },
+        { h: 6.5, a: [14, 17, 40], b: [34, 25, 48], c: [74, 44, 60], warm: [255, 146, 138], cool: [132, 124, 214], low: [255, 140, 158], vig: [9, 5, 14] },
+        { h: 9, a: [7, 24, 40], b: [12, 42, 62], c: [20, 65, 86], warm: [255, 153, 174], cool: [85, 168, 202], low: [114, 157, 197], vig: [4, 11, 18] },
+        { h: 12.5, a: [9, 33, 53], b: [17, 56, 81], c: [25, 77, 100], warm: [255, 166, 184], cool: [119, 195, 222], low: [150, 183, 219], vig: [4, 12, 19] },
+        { h: 15.5, a: [21, 27, 47], b: [43, 40, 63], c: [74, 59, 72], warm: [255, 166, 134], cool: [130, 139, 202], low: [198, 147, 162], vig: [8, 7, 14] },
+        { h: 17.5, a: [30, 15, 38], b: [66, 30, 51], c: [102, 55, 64], warm: [255, 132, 112], cool: [142, 112, 188], low: [255, 143, 147], vig: [10, 4, 10] },
+        { h: 19.5, a: [12, 7, 22], b: [29, 14, 35], c: [46, 24, 46], warm: [255, 106, 166], cool: [113, 94, 181], low: [172, 110, 170], vig: [4, 1, 8] },
+        { h: 22, a: [4, 2, 10], b: [8, 4, 16], c: [13, 6, 23], warm: [216, 108, 190], cool: [93, 87, 162], low: [120, 88, 168], vig: [2, 0, 4] },
+        { h: 24, a: [3, 2, 9], b: [6, 3, 14], c: [11, 5, 22], warm: [255, 108, 190], cool: [96, 88, 172], low: [124, 88, 176], vig: [2, 0, 4] }
+      ];
+      const bgRoot = document.documentElement;
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+
+      function bgMix(from, to, t) {
+        return from.map((value, index) => value + (to[index] - value) * t);
+      }
+
+      function bgRgb(values) {
+        return "rgb(" + values.map((value) => Math.round(value)).join(", ") + ")";
+      }
+
+      function bgTriple(values) {
+        return values.map((value) => Math.round(value)).join(", ");
+      }
+
+      function applyTimeBackground(date) {
+        const hour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+        let index = 0;
+        while (index < BG_KEYS.length - 2 && hour >= BG_KEYS[index + 1].h) index += 1;
+
+        const from = BG_KEYS[index];
+        const to = BG_KEYS[index + 1];
+        let t = (hour - from.h) / (to.h - from.h);
+        t = Math.max(0, Math.min(1, t));
+        t = t * t * (3 - 2 * t);
+
+        const a = bgMix(from.a, to.a, t);
+        const b = bgMix(from.b, to.b, t);
+        const c = bgMix(from.c, to.c, t);
+        const warm = bgMix(from.warm, to.warm, t);
+        const cool = bgMix(from.cool, to.cool, t);
+        const low = bgMix(from.low, to.low, t);
+        const vig = bgMix(from.vig, to.vig, t);
+
+        bgRoot.style.setProperty("--bg-a", bgRgb(a));
+        bgRoot.style.setProperty("--bg-b", bgRgb(b));
+        bgRoot.style.setProperty("--bg-c", bgRgb(c));
+        bgRoot.style.setProperty("--glow-warm", bgTriple(warm));
+        bgRoot.style.setProperty("--glow-cool", bgTriple(cool));
+        bgRoot.style.setProperty("--glow-low", bgTriple(low));
+        bgRoot.style.setProperty("--vignette", bgTriple(vig));
+        if (themeMeta) themeMeta.setAttribute("content", bgRgb(b));
+      }
+
+      function scheduleBackground() {
+        const now = new Date();
+        applyTimeBackground(now);
+
+        const next = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate(),
+          now.getHours(),
+          now.getMinutes() + 1,
+          0,
+          0
+        );
+        window.setTimeout(scheduleBackground, Math.max(1000, next.getTime() - now.getTime() + 60));
+      }
+
+      scheduleBackground();
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) applyTimeBackground(new Date());
+      });
+
       const START_YEAR = 2026;
       const START_MONTH = 10; // 0 = 一月
       const START_DAY = 20;
@@ -619,6 +703,7 @@
         if (preciseMode && valueEl.textContent !== String(totalHours)) {
           valueEl.textContent = String(totalHours);
           countEl.dataset.digits = String(totalHours).length;
+          document.title = `我们已经在一起 ${totalHours} 小时`;
         }
       }
 
@@ -707,6 +792,14 @@
       let glMaxPoint = 64;
       let glLoc = null;
       let glUniforms = null;
+      let branchProgram = null;
+      let branchVBO = null;
+      let branchIBO = null;
+      let branchIndexCount = 0;
+      let trunkIndexStart = 0;
+      let trunkIndexCount = 0;
+      let branchLoc = null;
+      let branchUniforms = null;
 
       const TAU = Math.PI * 2;
       const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -716,7 +809,9 @@
         [255, 218, 240],
         [255, 166, 217],
         [255, 112, 190],
-        [218, 148, 235]
+        [218, 148, 235],
+        [255, 214, 170],
+        [188, 222, 255]
       ];
 
       let width = 0;
@@ -729,6 +824,8 @@
       let treeLayerRect = null;
       let sprites = [];
       let points = [];
+      let branches = [];
+      let whorlTiers = [];
       let glints = [];
       let ground = [];
       let stars = [];
@@ -742,6 +839,8 @@
       let resizeTimer = 0;
       let dprQuery = null;
       let manualRotation = 0;
+      let spinDirection = 1;
+      let directionOffset = 0;
       let spinVelocity = 0;
       let dragging = false;
       let dragX = 0;
@@ -795,6 +894,7 @@
           "attribute float a_phase;",
           "attribute float a_speed;",
           "attribute float a_star;",
+          "attribute float a_kind;",
           "uniform vec2 u_resolution;",
           "uniform float u_centerX;",
           "uniform float u_time;",
@@ -805,6 +905,7 @@
           "uniform float u_maxPoint;",
           "varying vec3 v_color;",
           "varying float v_alpha;",
+          "varying float v_kind;",
           "void main() {",
           "  float c = cos(u_rot);",
           "  float s = sin(u_rot);",
@@ -815,17 +916,27 @@
           "  float alpha = a_alpha * (0.72 + 0.28 * front);",
           "  float twinkle = 0.7 + 0.3 * sin(u_time * a_speed + a_phase);",
           "  float size = a_size * persp * (0.88 + 0.16 * front);",
-          "  if (a_star > 0.5) {",
+          "  float kind = a_kind;",
+          "  float gain = 1.85;",
+          "  if (kind > 0.5 && kind < 1.5) {",
+          "    float breathe = 0.5 + 0.5 * sin(u_time * a_speed * 0.45 + a_phase);",
+          "    alpha *= 0.82 + 0.18 * breathe;",
+          "    size *= 0.95 + 0.1 * breathe;",
+          "    gain = 0.95;",
+          "  } else if (a_star > 0.5 || kind > 1.5) {",
           "    float pulse = max(0.0, sin(u_time * a_speed * 0.72 + a_phase));",
           "    alpha *= 0.52 + pulse * 0.9;",
           "    size *= 0.86 + max(0.0, sin(u_time * a_speed * 0.9 + a_phase)) * 0.9;",
+          "    if (kind > 1.5) gain = 1.5;",
           "  }",
           "  v_color = a_color;",
-          "  v_alpha = min(1.0, alpha * twinkle * 1.85);",
+          "  v_kind = a_kind;",
+          "  v_alpha = min(1.0, alpha * twinkle * gain);",
           "  float sx = u_centerX + xr * persp;",
           "  float sy = a_pos.y + zr * 0.02;",
           "  vec2 clip = vec2(sx / u_resolution.x * 2.0 - 1.0, 1.0 - sy / u_resolution.y * 2.0);",
-          "  gl_Position = vec4(clip, 0.0, 1.0);",
+          "  float depth = clamp((zr + u_radius * 1.4) / (u_radius * 2.8), 0.0, 1.0);",
+          "  gl_Position = vec4(clip, depth * 2.0 - 1.0, 1.0);",
           "  gl_PointSize = clamp(size * u_dpr, 1.0, u_maxPoint);",
           "}"
         ].join("\n");
@@ -835,13 +946,40 @@
           "uniform sampler2D u_tex;",
           "varying vec3 v_color;",
           "varying float v_alpha;",
+          "varying float v_kind;",
           "void main() {",
-          "  vec4 t = texture2D(u_tex, gl_PointCoord);",
-          "  float a = t.a * v_alpha;",
-          "  if (a < 0.004) discard;",
-          "  float core = smoothstep(0.45, 1.0, t.a);",
-          "  vec3 col = mix(v_color, vec3(1.0), core * 0.55);",
-          "  gl_FragColor = vec4(col * a, a);",
+          "  vec2 q = gl_PointCoord - 0.5;",
+          "  float r = length(q) * 2.0;",
+          "  if (r > 1.0) discard;",
+          "  if (v_kind > 1.5) {",
+          "    float lineX = exp(-abs(q.x) * 30.0) * max(0.0, 1.0 - abs(q.y) * 2.05);",
+          "    float lineY = exp(-abs(q.y) * 30.0) * max(0.0, 1.0 - abs(q.x) * 2.05);",
+          "    vec2 dq = vec2(q.x + q.y, q.x - q.y) * 0.70710678;",
+          "    float diagX = exp(-abs(dq.x) * 34.0) * max(0.0, 1.0 - abs(dq.y) * 2.5);",
+          "    float diagY = exp(-abs(dq.y) * 34.0) * max(0.0, 1.0 - abs(dq.x) * 2.5);",
+          "    float arms = lineX + lineY + (diagX + diagY) * 0.32;",
+          "    float core = 1.0 - smoothstep(0.0, 0.24, r);",
+          "    float halo = pow(max(0.0, 1.0 - r), 2.4) * 0.16;",
+          "    float a = (arms * 0.42 + core * 0.6 + halo) * v_alpha;",
+          "    vec3 col = mix(v_color, vec3(1.0), clamp(core + arms * 0.42, 0.0, 1.0) * 0.82);",
+          "    gl_FragColor = vec4(col * a, a);",
+          "  } else if (v_kind > 0.5) {",
+          "    float body = 1.0 - smoothstep(0.66, 1.0, r);",
+          "    float rim = smoothstep(0.52, 0.78, r) * (1.0 - smoothstep(0.78, 0.98, r));",
+          "    float core = 1.0 - smoothstep(0.0, 0.36, r);",
+          "    vec2 hp = q - vec2(-0.14, -0.17);",
+          "    float spec = 1.0 - smoothstep(0.0, 0.19, length(hp) * 2.0);",
+          "    float a = (body * 0.46 + rim * 0.27 + core * 0.34 + spec * 0.62) * v_alpha;",
+          "    vec3 col = mix(v_color, vec3(1.0, 0.95, 0.9), clamp(spec * 0.95 + core * 0.4, 0.0, 1.0));",
+          "    gl_FragColor = vec4(col * a, a);",
+          "  } else {",
+          "    vec4 t = texture2D(u_tex, gl_PointCoord);",
+          "    float a = t.a * v_alpha;",
+          "    if (a < 0.004) discard;",
+          "    float core = smoothstep(0.45, 1.0, t.a);",
+          "    vec3 col = mix(v_color, vec3(1.0), core * 0.55);",
+          "    gl_FragColor = vec4(col * a, a);",
+          "  }",
           "}"
         ].join("\n");
 
@@ -881,7 +1019,8 @@
           alpha: gl.getAttribLocation(program, "a_alpha"),
           phase: gl.getAttribLocation(program, "a_phase"),
           speed: gl.getAttribLocation(program, "a_speed"),
-          star: gl.getAttribLocation(program, "a_star")
+          star: gl.getAttribLocation(program, "a_star"),
+          kind: gl.getAttribLocation(program, "a_kind")
         };
         glUniforms = {
           resolution: gl.getUniformLocation(program, "u_resolution"),
@@ -895,6 +1034,146 @@
         };
 
         gl.uniform1i(gl.getUniformLocation(program, "u_tex"), 0);
+
+        // 枝干和树干的真实 3D 网格：旋转、透视、深度和光照与粒子树一致。
+        const branchVertexSource = [
+          "attribute vec3 a_pos;",
+          "attribute vec3 a_normal;",
+          "attribute vec2 a_uv;",
+          "attribute vec3 a_tint;",
+          "attribute float a_still;",
+          "uniform vec2 u_resolution;",
+          "uniform float u_centerX;",
+          "uniform float u_rot;",
+          "uniform float u_camera;",
+          "uniform float u_radius;",
+          "varying vec3 v_normal;",
+          "varying vec3 v_view;",
+          "varying vec2 v_uv;",
+          "varying vec3 v_tint;",
+          "void main() {",
+          "  float spin = 1.0 - a_still;",
+          "  float c = cos(u_rot * spin);",
+          "  float s = sin(u_rot * spin);",
+          "  float xr = a_pos.x * c + a_pos.z * s;",
+          "  float zr = a_pos.z * c - a_pos.x * s;",
+          "  float persp = u_camera / (u_camera + zr);",
+          "  float sx = u_centerX + xr * persp;",
+          "  float sy = a_pos.y + zr * 0.02;",
+          "  float depth = clamp((zr + u_radius * 1.4) / (u_radius * 2.8), 0.0, 1.0);",
+          "  gl_Position = vec4(sx / u_resolution.x * 2.0 - 1.0, 1.0 - sy / u_resolution.y * 2.0, depth * 2.0 - 1.0, 1.0);",
+          "  float nx = a_normal.x * c + a_normal.z * s;",
+          "  float nz = a_normal.z * c - a_normal.x * s;",
+          "  v_normal = normalize(vec3(nx, a_normal.y, nz));",
+          "  v_view = normalize(vec3(-xr, 0.0, u_camera - zr));",
+          "  v_uv = a_uv;",
+          "  v_tint = a_tint;",
+          "}"
+        ].join("\n");
+
+        const branchFragmentSource = [
+          "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+          "precision highp float;",
+          "#else",
+          "precision mediump float;",
+          "#endif",
+          "varying vec3 v_normal;",
+          "varying vec3 v_view;",
+          "varying vec2 v_uv;",
+          "varying vec3 v_tint;",
+          "uniform float u_alpha;",
+          "uniform float u_fade;",
+          "float hash(vec2 p) {",
+          "  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);",
+          "}",
+          "float noise(vec2 p) {",
+          "  vec2 i = floor(p);",
+          "  vec2 f = fract(p);",
+          "  f = f * f * (3.0 - 2.0 * f);",
+          "  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),",
+          "             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);",
+          "}",
+          "float fbm(vec2 p) {",
+          "  float v = 0.0;",
+          "  float a = 0.5;",
+          "  for (int i = 0; i < 3; i++) {",
+          "    v += a * noise(p);",
+          "    p = p * 2.03 + vec2(11.3, 5.7);",
+          "    a *= 0.5;",
+          "  }",
+          "  return v;",
+          "}",
+          "void main() {",
+          "  vec3 N = normalize(v_normal);",
+          "  vec3 V = normalize(v_view);",
+          "  float along = v_uv.x;",
+          "  float around = v_uv.y;",
+          "  float warp = noise(vec2(around * 5.0, along * 2.0)) - 0.5;",
+          "  float grain = fbm(vec2(around * 14.0 + warp * 3.0, along * 2.2 + warp * 1.5));",
+          "  float fine = noise(vec2(around * 55.0, along * 9.0));",
+          "  float frostNoise = noise(vec2(around * 17.0, along * 5.0));",
+          "  float ridge = smoothstep(0.32, 0.7, grain);",
+          "  float furrow = 1.0 - smoothstep(0.18, 0.5, grain);",
+          "  float flute = 0.5 + 0.5 * sin(around * 18.8496 + warp * 6.0 + sin(along * 9.0) * 0.7);",
+          "  float barkMask = clamp(0.5 * ridge + 0.62 * flute - 0.06, 0.0, 1.0);",
+          "  vec3 bark = mix(v_tint * vec3(0.18, 0.1, 0.1), v_tint * vec3(2.1, 1.95, 1.7), barkMask);",
+          "  bark *= 1.0 - 0.55 * furrow;",
+          "  bark *= 0.72 + 0.5 * fine;",
+          "  vec3 L = normalize(vec3(-0.48, -0.68, 0.56));",
+          "  vec3 L2 = normalize(vec3(0.62, -0.12, 0.38));",
+          "  float diffuse = max(dot(N, L), 0.0);",
+          "  float fill = max(dot(N, L2), 0.0);",
+          "  float rim = pow(1.0 - max(dot(N, V), 0.0), 2.0);",
+          "  float spec = pow(max(dot(N, normalize(L + V)), 0.0), 24.0);",
+          "  float upward = max(-N.y, 0.0);",
+          "  float frost = smoothstep(0.3, 0.86, upward) * smoothstep(0.42, 0.78, frostNoise);",
+          "  vec3 col = bark * (0.14 + 1.28 * diffuse + 0.11 * fill);",
+          "  col *= 0.55 + 0.9 * barkMask;",
+          "  col += v_tint * 0.06;",
+          "  col += vec3(1.0, 0.6, 0.66) * rim * 0.24;",
+          "  col += vec3(1.0, 0.82, 0.72) * spec * 0.18;",
+          "  col = mix(col, vec3(0.85, 0.68, 0.75), frost * 0.18);",
+          "  float upperVeil = 1.0 - 0.5 * smoothstep(0.35, 0.95, along);",
+          "  float capFade = 1.0 - smoothstep(0.95, 1.0, along);",
+          "  float topFade = mix(1.0, upperVeil * capFade, u_fade);",
+          "  gl_FragColor = vec4(col, u_alpha * topFade);",
+          "}"
+        ].join("\n");
+
+        const bvs = compile(gl.VERTEX_SHADER, branchVertexSource);
+        const bfs = compile(gl.FRAGMENT_SHADER, branchFragmentSource);
+        if (bvs && bfs) {
+          const bp = gl.createProgram();
+          gl.attachShader(bp, bvs);
+          gl.attachShader(bp, bfs);
+          gl.linkProgram(bp);
+          gl.deleteShader(bvs);
+          gl.deleteShader(bfs);
+
+          if (gl.getProgramParameter(bp, gl.LINK_STATUS)) {
+            branchProgram = bp;
+            branchLoc = {
+              pos: gl.getAttribLocation(bp, "a_pos"),
+              normal: gl.getAttribLocation(bp, "a_normal"),
+              uv: gl.getAttribLocation(bp, "a_uv"),
+              tint: gl.getAttribLocation(bp, "a_tint"),
+              still: gl.getAttribLocation(bp, "a_still")
+            };
+            branchUniforms = {
+              resolution: gl.getUniformLocation(bp, "u_resolution"),
+              centerX: gl.getUniformLocation(bp, "u_centerX"),
+              rot: gl.getUniformLocation(bp, "u_rot"),
+              camera: gl.getUniformLocation(bp, "u_camera"),
+              radius: gl.getUniformLocation(bp, "u_radius"),
+              alpha: gl.getUniformLocation(bp, "u_alpha"),
+              fade: gl.getUniformLocation(bp, "u_fade")
+            };
+            branchVBO = gl.createBuffer();
+            branchIBO = gl.createBuffer();
+          } else {
+            gl.deleteProgram(bp);
+          }
+        }
 
         const glow = document.createElement("canvas");
         glow.width = 64;
@@ -927,6 +1206,7 @@
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
         gl.clearColor(0, 0, 0, 0);
+        gl.clearDepth(1.0);
 
         glBuffer = gl.createBuffer();
         webglTree = true;
@@ -959,10 +1239,10 @@
         if (!webglTree || !gl || !glBuffer) return;
 
         const total = points.length + glints.length;
-        const data = new Float32Array(total * 11);
+        const data = new Float32Array(total * 12);
         let o = 0;
 
-        function push(x, y, z, size, color, alpha, phase, speed, star) {
+        function push(x, y, z, size, color, alpha, phase, speed, star, kind) {
           data[o++] = x;
           data[o++] = y;
           data[o++] = z;
@@ -974,22 +1254,28 @@
           data[o++] = phase;
           data[o++] = speed;
           data[o++] = star ? 1 : 0;
+          data[o++] = kind || 0;
         }
 
         for (let i = 0; i < points.length; i += 1) {
           const p = points[i];
-          push(p.x, p.y, p.z, p.size, COLORS[p.color], p.alpha, p.phase, p.speed, p.star);
+          push(p.x, p.y, p.z, p.size, COLORS[p.color], p.alpha, p.phase, p.speed, p.star, p.kind);
         }
         const white = COLORS[0];
         for (let i = 0; i < glints.length; i += 1) {
           const g = glints[i];
-          push(g.x, g.y, g.z, g.size, white, g.alpha, g.phase, g.speed, false);
+          push(g.x, g.y, g.z, g.size, white, g.alpha, g.phase, g.speed, false, 0);
         }
 
         gl.bindBuffer(gl.ARRAY_BUFFER, glBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        glCount = total;
+        bindPointAttributes();
+      }
 
-        const stride = 11 * 4;
+      function bindPointAttributes() {
+        const stride = 12 * 4;
+        gl.bindBuffer(gl.ARRAY_BUFFER, glBuffer);
         gl.enableVertexAttribArray(glLoc.pos);
         gl.vertexAttribPointer(glLoc.pos, 3, gl.FLOAT, false, stride, 0);
         gl.enableVertexAttribArray(glLoc.size);
@@ -1004,20 +1290,97 @@
         gl.vertexAttribPointer(glLoc.speed, 1, gl.FLOAT, false, stride, 36);
         gl.enableVertexAttribArray(glLoc.star);
         gl.vertexAttribPointer(glLoc.star, 1, gl.FLOAT, false, stride, 40);
+        gl.enableVertexAttribArray(glLoc.kind);
+        gl.vertexAttribPointer(glLoc.kind, 1, gl.FLOAT, false, stride, 44);
+      }
 
-        glCount = total;
+      function bindBranchAttributes() {
+        const stride = 12 * 4;
+        gl.bindBuffer(gl.ARRAY_BUFFER, branchVBO);
+        gl.enableVertexAttribArray(branchLoc.pos);
+        gl.vertexAttribPointer(branchLoc.pos, 3, gl.FLOAT, false, stride, 0);
+        gl.enableVertexAttribArray(branchLoc.normal);
+        gl.vertexAttribPointer(branchLoc.normal, 3, gl.FLOAT, false, stride, 12);
+        gl.enableVertexAttribArray(branchLoc.uv);
+        gl.vertexAttribPointer(branchLoc.uv, 2, gl.FLOAT, false, stride, 24);
+        gl.enableVertexAttribArray(branchLoc.tint);
+        gl.vertexAttribPointer(branchLoc.tint, 3, gl.FLOAT, false, stride, 32);
+        gl.enableVertexAttribArray(branchLoc.still);
+        gl.vertexAttribPointer(branchLoc.still, 1, gl.FLOAT, false, stride, 44);
+      }
+
+      function disableBranchAttributes() {
+        gl.disableVertexAttribArray(branchLoc.pos);
+        gl.disableVertexAttribArray(branchLoc.normal);
+        gl.disableVertexAttribArray(branchLoc.uv);
+        gl.disableVertexAttribArray(branchLoc.tint);
+        gl.disableVertexAttribArray(branchLoc.still);
+      }
+
+      function drawBranchPass(count, indexOffset, depthFunc, alpha, fade, rot) {
+        gl.useProgram(branchProgram);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(depthFunc);
+        gl.depthMask(true);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, branchIBO);
+        bindBranchAttributes();
+
+        gl.uniform2f(branchUniforms.resolution, width, height);
+        gl.uniform1f(branchUniforms.centerX, tree.cx);
+        gl.uniform1f(branchUniforms.rot, rot);
+        gl.uniform1f(branchUniforms.camera, tree.w * 2.6);
+        gl.uniform1f(branchUniforms.radius, tree.w / 2 + 1);
+        gl.uniform1f(branchUniforms.alpha, alpha);
+        gl.uniform1f(branchUniforms.fade, fade);
+
+        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, indexOffset * 2);
+        disableBranchAttributes();
       }
 
       function renderWebGL(t) {
         if (!webglTree || !gl || !glBuffer || glCount === 0) return;
-        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        const rot = rotationAngle(t) + manualRotation;
+        gl.depthMask(true);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+        // 1. 先画 3D 枝干与树干：不透明、写深度，并按法线做树皮光照。
+        if (branchProgram && branchVBO && branchIBO && branchIndexCount > 0) {
+          drawBranchPass(branchIndexCount, 0, gl.LESS, 1.0, 0.0, rot);
+        }
+
+        // 2. 再画发光粒子：开启深度测试、关闭深度写入，让树枝能遮住后面的粒子，
+        //    前面的粒子又能在枝干表面叠加出碎钻般的光。
         gl.useProgram(glProgram);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LEQUAL);
+        gl.depthMask(false);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, glTexture);
         gl.uniform1f(glUniforms.time, t);
-        gl.uniform1f(glUniforms.rot, rotationAngle(t) + manualRotation);
-        gl.bindBuffer(gl.ARRAY_BUFFER, glBuffer);
+        gl.uniform1f(glUniforms.rot, rot);
+        bindPointAttributes();
         gl.drawArrays(gl.POINTS, 0, glCount);
+
+        // 3. 树干和树根再薄薄地盖回粒子之上：保留树皮纹理和体积感，
+        //    同时让前面的枝条按深度继续遮住它。
+        if (branchProgram && trunkIndexCount > 0) {
+          drawBranchPass(
+            trunkIndexCount,
+            trunkIndexStart,
+            gl.LEQUAL,
+            0.58,
+            1.0,
+            rot
+          );
+        }
+
+        gl.depthMask(true);
+        gl.disable(gl.DEPTH_TEST);
       }
 
       function colorIndex(forceWhite) {
@@ -1039,7 +1402,7 @@
         return (tree.w / 2) * Math.pow(t, 0.7) * edgeNoise(t);
       }
 
-      function pushPoint3D(x, y, z, size, alpha, color, star) {
+      function pushPoint3D(x, y, z, size, alpha, color, star, kind) {
         points.push({
           x: x,
           y: y,
@@ -1049,7 +1412,8 @@
           color: color,
           phase: Math.random() * TAU,
           speed: 0.42 + Math.random() * 1.4,
-          star: !!star
+          star: !!star,
+          kind: kind || 0
         });
       }
 
@@ -1114,12 +1478,13 @@
 
       function buildTree() {
         points = [];
+        whorlTiers = [];
         const H = tree.h;
         const compact = compactQuery.matches || H < 470;
         const unit = H / (compact ? 540 : 620);
 
         // 一大团细密的粉色粒子。密度随高度轻微起伏，形成若隐若现的枝层。
-        const cloudCount = compact ? 2200 : 8000;
+        const cloudCount = compact ? 2000 : 7200;
         for (let i = 0; i < cloudCount; i += 1) {
           const yNorm = 0.025 + Math.pow(Math.random(), 0.64) * 0.975;
           const half = Math.pow(yNorm, 0.7) * edgeNoise(yNorm);
@@ -1130,13 +1495,91 @@
           const side = Math.random() < 0.5 ? -1 : 1;
           const nx = side * rf * half * (0.96 + Math.random() * 0.08);
           const band =
-            0.82 + 0.18 * Math.sin(yNorm * TAU * 15 + 0.8 + Math.sin(yNorm * 5.2) * 1.4);
+            0.74 + 0.26 * Math.sin(yNorm * TAU * 16 + 0.8 + Math.sin(yNorm * 5.2) * 1.4);
           const ny = yNorm + (Math.random() - 0.5) * 0.022 + rf * rf * 0.015;
           const hot = Math.random() > 0.79;
           const size = (3.8 + Math.random() * 8.8 + (outer ? 1.2 : 0)) * unit;
           const alpha = (0.22 + Math.random() * 0.48 + (outer ? 0.1 : 0)) * band;
 
           addPoint(nx, ny, size, alpha, colorIndex(hot), hot && Math.random() > 0.42);
+        }
+
+        // 一层层下垂的枝盘：每层若干根 3D 枝条，撑出真正的圣诞树层次。
+        const tierCount = compact ? 11 : 17;
+        const armCount = compact ? 6 : 8;
+        for (let tier = 0; tier < tierCount; tier += 1) {
+          const t = 0.12 + (tier / (tierCount - 1)) * 0.84;
+          const yNorm = Math.pow(t, 1.04);
+          const half = coneHalf(yNorm);
+          const tierY = tree.top + yNorm * tree.h;
+          const tilt = (Math.random() - 0.5) * 0.012;
+          const tierData = { yNorm: yNorm, tierY: tierY, tilt: tilt, arms: [] };
+          whorlTiers.push(tierData);
+
+          for (let a = 0; a < armCount; a += 1) {
+            const armTheta =
+              (a / armCount) * TAU +
+              (tier % 2) * (Math.PI / armCount) +
+              (Math.random() - 0.5) * 0.16;
+            const longArm = a % 3 === 0 && Math.random() > 0.2;
+            const armLength = half * (longArm
+              ? 1.07 + Math.random() * 0.1
+              : 0.82 + Math.random() * 0.26);
+            const droop = tree.h * (0.018 + Math.random() * 0.022);
+            tierData.arms.push({
+              theta: armTheta,
+              length: armLength,
+              droop: droop,
+              longArm: longArm
+            });
+            const steps = compact ? 8 : 12;
+
+            for (let k = 0; k < steps; k += 1) {
+              const u = (k + 0.5) / steps;
+              const radius = armLength * u;
+              const theta = armTheta + (Math.random() - 0.5) * 0.035;
+              const x = Math.cos(theta) * radius;
+              const z = Math.sin(theta) * radius;
+              const y = tierY + tree.h * tilt + droop * Math.pow(u, 1.6) +
+                (Math.random() - 0.5) * tree.h * 0.008;
+              const hot = Math.random() > 0.58;
+              const size = (3.2 + u * 3.2 + Math.random() * 2.2) * unit;
+              const alpha = 0.22 + u * 0.14 + Math.random() * 0.2;
+
+              pushPoint3D(x, y, z, size, alpha, colorIndex(hot), false);
+            }
+
+            // 枝尖的一小簇绒光，让轮廓有针叶感。
+            const tipX = Math.cos(armTheta) * armLength;
+            const tipZ = Math.sin(armTheta) * armLength;
+            const tipY = tierY + tree.h * tilt + droop + tree.h * 0.004;
+            const tipSpread = (4 + Math.random() * 4) * unit;
+
+            for (let k = 0; k < (compact ? 4 : 6); k += 1) {
+              const x = tipX + (Math.random() - 0.5) * tipSpread * 2;
+              const z = tipZ + (Math.random() - 0.5) * tipSpread * 2;
+              const y = tipY + (Math.random() - 0.5) * tipSpread;
+              const hot = Math.random() > 0.45;
+              const size = (4 + Math.random() * 5.2) * unit;
+              const alpha = 0.35 + Math.random() * 0.3;
+
+              pushPoint3D(x, y, z, size, alpha, colorIndex(hot), hot && Math.random() > 0.5);
+            }
+
+            if (longArm) {
+              const tipColors = [0, 5, 1, 6];
+              pushPoint3D(
+                tipX,
+                tipY,
+                tipZ,
+                (12 + Math.random() * 11) * unit,
+                0.56 + Math.random() * 0.24,
+                tipColors[Math.floor(Math.random() * tipColors.length)],
+                true,
+                2
+              );
+            }
+          }
         }
 
         // 从树身里伸出的枝团，左右不完全对称，破掉规则的圆锥感。
@@ -1270,8 +1713,9 @@
           addPoint(nx, yNorm, size, alpha, colorIndex(Math.random() > 0.5), true);
         }
 
-        // 一条很淡的螺旋灯带，让旋转时的方向更清楚。
-        const spiralCount = compact ? 130 : 260;
+        // 一条螺旋灯带，每隔一小段挂一颗小灯珠，旋转时方向更清楚。
+        const spiralCount = compact ? 170 : 340;
+        const spiralPalette = [0, 1, 5, 1, 0];
         for (let i = 0; i < spiralCount; i += 1) {
           const u = (i + 0.5) / spiralCount;
           const yNorm = 0.09 + u * 0.86;
@@ -1280,27 +1724,76 @@
           const x = Math.cos(theta) * half * 0.97;
           const z = Math.sin(theta) * half * 0.97;
           const y = tree.top + yNorm * tree.h + tree.h * 0.008;
-          const size = (2.6 + Math.random() * 3.8) * unit;
-          const alpha = 0.26 + Math.random() * 0.26;
-          pushPoint3D(x, y, z, size, alpha, colorIndex(Math.random() > 0.45), true);
+          const size = (2.8 + Math.random() * 3.8) * unit;
+          const alpha = 0.34 + Math.random() * 0.3;
+          const color = spiralPalette[Math.floor(Math.random() * spiralPalette.length)];
+
+          pushPoint3D(x, y, z, size, alpha, color, true);
+
+          if (i % 18 === 9) {
+            pushPoint3D(
+              x * 1.008,
+              y + tree.h * 0.006,
+              z * 1.008,
+              (10 + Math.random() * 8) * unit,
+              0.64 + Math.random() * 0.2,
+              color === 5 ? 5 : (Math.random() > 0.5 ? 1 : 5),
+              true,
+              1
+            );
+          }
         }
 
-        // 少量较大的灯球，旋转时会明显地从树前滑到树后。
-        const ornamentCount = compact ? 10 : 20;
-        for (let i = 0; i < ornamentCount; i += 1) {
-          const yNorm = 0.12 + Math.random() * 0.8;
+        // 玻璃质感的灯球：白、粉、香槟金和少量冰蓝，挂在树身外层。
+        const baubleCount = compact ? 16 : 34;
+        const baublePalette = [0, 1, 5, 3, 5, 2, 6, 1];
+        for (let i = 0; i < baubleCount; i += 1) {
+          const yNorm = 0.17 + Math.pow(Math.random(), 0.9) * 0.77;
           const half = coneHalf(yNorm);
           const theta = Math.random() * TAU;
+          const radius = half * (0.8 + Math.random() * 0.2);
+          const color = baublePalette[
+            Math.floor((i * 3 + Math.random() * baublePalette.length) % baublePalette.length)
+          ];
+
           pushPoint3D(
-            Math.cos(theta) * half * 0.98,
-            tree.top + yNorm * tree.h,
-            Math.sin(theta) * half * 0.98,
-            (16 + Math.random() * 22) * unit,
-            0.22 + Math.random() * 0.2,
-            colorIndex(Math.random() > 0.3),
-            true
+            Math.cos(theta) * radius,
+            tree.top + yNorm * tree.h + tree.h * 0.012,
+            Math.sin(theta) * radius,
+            (23 + Math.random() * 21) * unit,
+            0.64 + Math.random() * 0.24,
+            color,
+            true,
+            1
           );
         }
+
+        // 细长的四芒星高光，让近景像碎钻一样有十字星芒。
+        const starSparkCount = compact ? 32 : 92;
+        const starPalette = [0, 1, 0, 5, 1, 6];
+        for (let i = 0; i < starSparkCount; i += 1) {
+          const yNorm = 0.07 + Math.pow(Math.random(), 0.82) * 0.9;
+          const half = coneHalf(yNorm);
+          const theta = Math.random() * TAU;
+          const radius = half * (0.42 + Math.random() * 0.55);
+          const color = starPalette[Math.floor(Math.random() * starPalette.length)];
+
+          pushPoint3D(
+            Math.cos(theta) * radius,
+            tree.top + yNorm * tree.h + tree.h * 0.004,
+            Math.sin(theta) * radius,
+            (20 + Math.random() * 24) * unit,
+            0.5 + Math.random() * 0.32,
+            color,
+            true,
+            2
+          );
+        }
+
+        // 树顶星：白金色星芒 + 一层柔和光晕。
+        const topY = tree.top - tree.h * 0.014;
+        pushPoint3D(0, topY, 0, (compact ? 72 : 106) * unit, 0.98, 0, true, 2);
+        pushPoint3D(0, topY, 0, (compact ? 126 : 196) * unit, 0.16, 1, false, 0);
 
         // 细小的硬质高光，近看是一粒粒碎钻。
         glints = [];
@@ -1333,18 +1826,261 @@
 
         // 树根附近堆积的雪与光点。
         ground = [];
-        const groundCount = compact ? 130 : 250;
+        const groundCount = compact ? 170 : 360;
+        const groundPalette = [0, 1, 5, 1, 2, 0];
         for (let i = 0; i < groundCount; i += 1) {
+          const spread = Math.pow(Math.random(), 0.72);
           ground.push({
-            nx: (Math.random() - 0.5) * 2,
-            dy: Math.random() * H * 0.04,
-            size: (2.5 + Math.random() * 8.5) * unit,
-            alpha: 0.12 + Math.random() * 0.55,
-            color: colorIndex(Math.random() > 0.5),
+            nx: (Math.random() - 0.5) * (1.15 + spread * 1.1),
+            dy: Math.pow(Math.random(), 1.5) * H * 0.05,
+            size: (2.3 + Math.random() * 8.2) * unit,
+            alpha: 0.14 + Math.random() * 0.5,
+            color: groundPalette[Math.floor(Math.random() * groundPalette.length)],
             phase: Math.random() * TAU,
             speed: 0.5 + Math.random() * 1.4
           });
         }
+      }
+
+      function buildBranches() {
+        branches = [];
+        const H = tree.h;
+        const compact = compactQuery.matches || H < 470;
+        const unit = H / (compact ? 540 : 620);
+
+        function addBranch(theta, y0, reach, drop, width, alpha, kind) {
+          const steps = compact ? 8 : 11;
+          const pts = [];
+
+          for (let k = 0; k < steps; k += 1) {
+            const u = k / (steps - 1);
+            const r = reach * Math.pow(u, 0.92);
+            pts.push({
+              x: Math.cos(theta) * r,
+              y: y0 + drop * Math.pow(u, 1.6) + H * 0.003,
+              z: Math.sin(theta) * r,
+              u: u
+            });
+          }
+
+          branches.push({ pts: pts, width: width, alpha: alpha, kind: kind });
+        }
+
+        // 实体枝干不再单独随机选角度：直接沿用粒子叶簇的枝盘和方位，
+        // 这样旋转时小枝与外围针叶始终围绕同一条 3D 枝轴一起转。
+        for (let tierIndex = 2; tierIndex < whorlTiers.length; tierIndex += 2) {
+          const tierData = whorlTiers[tierIndex];
+
+          for (let armIndex = 0; armIndex < tierData.arms.length; armIndex += 1) {
+            if (compact ? (armIndex % 2 !== 0 && armIndex !== 1) : armIndex % 2 !== 0) {
+              continue;
+            }
+
+            const arm = tierData.arms[armIndex];
+            const thin = compact
+              ? (armIndex === 1 || armIndex === 4)
+              : (armIndex === 2 || armIndex === 6);
+            const width = (thin ? (compact ? 3.9 : 4.7) : (compact ? 5.8 : 7.6)) *
+              unit * (0.85 + Math.random() * 0.25);
+            const reach = arm.length * (thin ? 0.94 + Math.random() * 0.05 : 0.97 + Math.random() * 0.03);
+
+            addBranch(
+              arm.theta,
+              tierData.tierY + H * tierData.tilt - H * 0.003,
+              reach,
+              arm.droop,
+              width,
+              thin ? 0.42 : 0.52,
+              thin ? "twig" : "limb"
+            );
+          }
+        }
+      }
+
+      function buildBranchMeshData() {
+        const vertices = [];
+        const indices = [];
+        const FLOATS = 12;
+
+        function addTube(path, radiusBase, radiusTip, tintBase, tintTip, sides, taperPower, flare, barkWobble, still) {
+          const rows = path.length;
+          const cols = sides + 1;
+          const baseIndex = vertices.length / FLOATS;
+
+          for (let i = 0; i < rows; i += 1) {
+            const p = path[i];
+            const prev = path[Math.max(0, i - 1)];
+            const next = path[Math.min(rows - 1, i + 1)];
+
+            let tx = next.x - prev.x;
+            let ty = next.y - prev.y;
+            let tz = next.z - prev.z;
+            const tLen = Math.hypot(tx, ty, tz) || 1;
+            tx /= tLen;
+            ty /= tLen;
+            tz /= tLen;
+
+            let rx = 0, ry = -1, rz = 0;
+            if (Math.abs(ty) > 0.9) {
+              rx = 1; ry = 0; rz = 0;
+            }
+
+            let sx = ty * rz - tz * ry;
+            let sy = tz * rx - tx * rz;
+            let sz = tx * ry - ty * rx;
+            const sLen = Math.hypot(sx, sy, sz) || 1;
+            sx /= sLen; sy /= sLen; sz /= sLen;
+
+            let nx = sy * tz - sz * ty;
+            let ny = sz * tx - sx * tz;
+            let nz = sx * ty - sy * tx;
+            const nLen = Math.hypot(nx, ny, nz) || 1;
+            nx /= nLen; ny /= nLen; nz /= nLen;
+
+            const u = p.u !== undefined ? p.u : i / (rows - 1);
+            let rad = radiusTip + (radiusBase - radiusTip) * Math.pow(1 - u, taperPower);
+            if (flare) rad *= 1 + flare * Math.pow(1 - u, 8);
+
+            const tr = tintBase[0] + (tintTip[0] - tintBase[0]) * u;
+            const tg = tintBase[1] + (tintTip[1] - tintBase[1]) * u;
+            const tb = tintBase[2] + (tintTip[2] - tintBase[2]) * u;
+
+            for (let j = 0; j < cols; j += 1) {
+              const angle = (j / sides) * TAU;
+              const ca = Math.cos(angle);
+              const sa = Math.sin(angle);
+              const lobe = barkWobble
+                ? 1 + barkWobble * (
+                    0.62 * Math.sin(angle * 5 + u * 10 + Math.sin(u * 6) * 1.4) +
+                    0.38 * Math.sin(angle * 11 - u * 15)
+                  )
+                : 1;
+              const ox = (nx * ca + sx * sa) * lobe;
+              const oy = (ny * ca + sy * sa) * lobe;
+              const oz = (nz * ca + sz * sa) * lobe;
+
+              vertices.push(
+                p.x + ox * rad, p.y + oy * rad, p.z + oz * rad,
+                ox, oy, oz,
+                u, j / sides,
+                tr, tg, tb,
+                still ? 1 : 0
+              );
+            }
+          }
+
+          for (let i = 0; i < rows - 1; i += 1) {
+            for (let j = 0; j < sides; j += 1) {
+              const a = baseIndex + i * cols + j;
+              const b = a + 1;
+              const c = a + cols;
+              const d = c + 1;
+              indices.push(a, b, c, b, d, c);
+            }
+          }
+        }
+
+        for (let b = 0; b < branches.length; b += 1) {
+          const branch = branches[b];
+          const twig = branch.kind === "twig";
+          const shade = 0.9 + (((b * 17) % 11) / 11) * 0.2;
+          const baseTint = twig ? [0.23, 0.12, 0.14] : [0.28, 0.13, 0.17];
+          const tipTint = twig ? [0.34, 0.2, 0.22] : [0.4, 0.22, 0.25];
+          const tintBase = baseTint.map((v) => Math.min(1, v * shade));
+          const tintTip = tipTint.map((v) => Math.min(1, v * shade));
+          const radiusBase = branch.width * 0.5;
+
+          addTube(
+            branch.pts,
+            radiusBase,
+            Math.max(0.32, radiusBase * (twig ? 0.12 : 0.065)),
+            tintBase,
+            tintTip,
+            twig ? 6 : 8,
+            twig ? 1.3 : 1.55,
+            0,
+            twig ? 0 : 0.035,
+            0
+          );
+        }
+
+        // 主树干：上细下粗，底部有根张；带轻微弯曲，避免像一根笔直的棍子。
+        const H = tree.h;
+        const W = tree.w;
+        const bottomY = tree.baseY + H * 0.022;
+        const topY = tree.top + H * 0.045;
+        const trunkRings = 28;
+        const trunkPath = [];
+        for (let i = 0; i < trunkRings; i += 1) {
+          const u = i / (trunkRings - 1);
+          trunkPath.push({
+            x: Math.sin(u * Math.PI * 1.2) * W * 0.007 - W * 0.002,
+            y: bottomY + (topY - bottomY) * u,
+            z: Math.sin(u * Math.PI * 0.9) * W * 0.004,
+            u: u
+          });
+        }
+        const trunkIndexStart = indices.length;
+        addTube(
+          trunkPath,
+          W * 0.036,
+          W * 0.0016,
+          [0.30, 0.18, 0.13],
+          [0.38, 0.25, 0.19],
+          14,
+          1.18,
+          0.22,
+          0.085,
+          1
+        );
+
+        // 树根：四条粗短的根从树干底部向四周探出。
+        const rootCount = 4;
+        for (let r = 0; r < rootCount; r += 1) {
+          const angle = (r / rootCount) * TAU + 0.5;
+          const rootPath = [];
+          for (let k = 0; k < 6; k += 1) {
+            const u = k / 5;
+            const radius = W * (0.016 + u * 0.13);
+            rootPath.push({
+              x: Math.cos(angle) * radius,
+              y: tree.baseY - H * 0.012 + u * H * 0.05 + H * 0.005 * Math.sin(u * Math.PI),
+              z: Math.sin(angle) * radius,
+              u: u
+            });
+          }
+          addTube(
+            rootPath,
+            W * 0.0105,
+            W * 0.0015,
+            [0.24, 0.15, 0.11],
+            [0.32, 0.21, 0.16],
+            6,
+            1.35,
+            0,
+            0.04,
+            1
+          );
+        }
+
+        return {
+          vertices: new Float32Array(vertices),
+          indices: new Uint16Array(indices),
+          trunkIndexStart: trunkIndexStart
+        };
+      }
+
+      function uploadBranchMesh() {
+        if (!webglTree || !gl || !branchProgram || !branchVBO || !branchIBO) return;
+
+        const geometry = buildBranchMeshData();
+        gl.bindBuffer(gl.ARRAY_BUFFER, branchVBO);
+        gl.bufferData(gl.ARRAY_BUFFER, geometry.vertices, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, branchIBO);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
+        branchIndexCount = geometry.indices.length;
+        trunkIndexStart = geometry.trunkIndexStart;
+        trunkIndexCount = branchIndexCount - trunkIndexStart;
       }
 
       function buildTreeLayer() {
@@ -1372,6 +2108,22 @@
         g.drawImage(aura, tree.cx - aura.width / 2, tree.top - auraPad);
         g.restore();
 
+        // 树脚的一圈椭圆雪地反光。
+        g.save();
+        g.globalCompositeOperation = "lighter";
+        g.translate(tree.cx, tree.baseY + tree.h * 0.012);
+        g.scale(1, 0.22);
+        const pool = g.createRadialGradient(0, 0, 0, 0, 0, tree.w * 0.6);
+        pool.addColorStop(0, "rgba(255, 236, 242, .34)");
+        pool.addColorStop(0.2, "rgba(255, 176, 224, .14)");
+        pool.addColorStop(0.55, "rgba(255, 124, 198, .05)");
+        pool.addColorStop(1, "rgba(255, 100, 180, 0)");
+        g.fillStyle = pool;
+        g.beginPath();
+        g.arc(0, 0, tree.w * 0.6, 0, TAU);
+        g.fill();
+        g.restore();
+
         // 树脚的光点固定在雪地上，不跟着树一起旋转。
         g.save();
         g.globalCompositeOperation = "lighter";
@@ -1390,6 +2142,8 @@
         if (!webglTree) {
           drawTree(0, g);
           drawGlints(0, g);
+          // 静态回退模式里把枝干也烘焙进图层，避免每帧重复画 2D 枝干。
+          drawBranches(0, 0, g);
         }
 
         treeLayer = c;
@@ -1475,9 +2229,16 @@
       }
 
       function resize() {
-        width = window.innerWidth;
-        height = window.innerHeight;
-        dpr = Math.min(window.devicePixelRatio || 1, 1.2);
+        const nextWidth = window.innerWidth;
+        const nextHeight = window.innerHeight;
+        const nextDpr = Math.min(window.devicePixelRatio || 1, 1.2);
+
+        // 浏览器偶尔会连续发出尺寸没变的 resize；这种情况下不必重建整棵树。
+        if (nextWidth === width && nextHeight === height && nextDpr === dpr) return;
+
+        width = nextWidth;
+        height = nextHeight;
+        dpr = nextDpr;
 
         canvas.width = Math.max(1, Math.round(width * dpr));
         canvas.height = Math.max(1, Math.round(height * dpr));
@@ -1486,9 +2247,11 @@
         layout();
         buildAura();
         buildTree();
+        buildBranches();
         if (webglTree) {
           resizeWebGL();
           uploadTreeData();
+          uploadBranchMesh();
         }
         buildTreeLayer();
         buildStars();
@@ -1582,9 +2345,21 @@
         ctx.restore();
       }
 
+      function rotationPeriod() {
+        return reduced ? 92 : 29;
+      }
+
       function rotationAngle(t) {
-        const period = reduced ? 92 : 29;
-        return (t * TAU) / period;
+        return spinDirection * ((t * TAU) / rotationPeriod()) + directionOffset;
+      }
+
+      function setSpinDirection(next) {
+        const direction = next < 0 ? -1 : 1;
+        if (direction === spinDirection) return;
+
+        const before = rotationAngle(elapsed);
+        spinDirection = direction;
+        directionOffset = before - direction * ((elapsed * TAU) / rotationPeriod());
       }
 
       function drawTree(t, target) {
@@ -1661,6 +2436,180 @@
         }
 
         out.restore();
+      }
+
+      function drawBranches(t, fixedRot, target) {
+        const out = target || ctx;
+        if (!branches.length) return;
+
+        const rot = fixedRot !== undefined ? fixedRot : rotationAngle(t) + manualRotation;
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        const camera = tree.w * 2.6;
+        const radiusMax = tree.w / 2 + 1;
+        const projected = [];
+
+        for (let b = 0; b < branches.length; b += 1) {
+          const branch = branches[b];
+          const pts = [];
+          let depth = 0;
+
+          for (let i = 0; i < branch.pts.length; i += 1) {
+            const p = branch.pts[i];
+            const xr = p.x * cosR + p.z * sinR;
+            const zr = p.z * cosR - p.x * sinR;
+            const persp = camera / (camera + zr);
+            pts.push({
+              x: tree.cx + xr * persp,
+              y: p.y + zr * 0.02,
+              persp: persp,
+              zr: zr,
+              u: p.u
+            });
+            depth += zr;
+          }
+
+          projected.push({
+            branch: branch,
+            pts: pts,
+            depth: depth / pts.length
+          });
+        }
+
+        projected.sort((a, b) => a.depth - b.depth);
+
+        function paint(item) {
+          const branch = item.branch;
+          const pts = item.pts;
+          const count = pts.length;
+          if (count < 2) return;
+
+          const plus = new Array(count);
+          const minus = new Array(count);
+          const edge = new Array(count);
+          const front = Math.max(0, Math.min(1, item.depth / radiusMax * 0.5 + 0.5));
+
+          for (let i = 0; i < count; i += 1) {
+            const p = pts[i];
+            const prev = pts[Math.max(0, i - 1)];
+            const next = pts[Math.min(count - 1, i + 1)];
+            const tx = next.x - prev.x;
+            const ty = next.y - prev.y;
+            const len = Math.max(0.001, Math.hypot(tx, ty));
+            const nx = -ty / len;
+            const ny = tx / len;
+            const taper = 0.06 + 0.94 * Math.pow(1 - p.u, 1.55);
+            const hw = Math.max(0.45, branch.width * p.persp * taper * 0.5);
+
+            plus[i] = { x: p.x + nx * hw, y: p.y + ny * hw };
+            minus[i] = { x: p.x - nx * hw, y: p.y - ny * hw };
+            edge[i] = ny < 0 ? plus[i] : minus[i];
+          }
+
+          const depthAlpha = 0.34 + 0.66 * front;
+          out.save();
+
+          // 深酒红色的实体枝干，压住后面的碎光，形成清晰的前后层次。
+          out.globalCompositeOperation = "source-over";
+          out.globalAlpha = branch.alpha * depthAlpha;
+          out.fillStyle = "rgb(64, 26, 38)";
+          out.beginPath();
+          out.moveTo(plus[0].x, plus[0].y);
+          for (let i = 1; i < count; i += 1) out.lineTo(plus[i].x, plus[i].y);
+          for (let i = count - 1; i >= 0; i -= 1) out.lineTo(minus[i].x, minus[i].y);
+          out.closePath();
+          out.fill();
+
+          // 枝干上缘的香槟粉高光，让暗色枝条在夜色里仍然可见。
+          out.globalCompositeOperation = "lighter";
+          out.globalAlpha =
+            (branch.kind === "twig" ? 0.33 : 0.48) * (0.5 + 0.5 * front);
+          out.strokeStyle = "rgb(255, 208, 202)";
+          out.lineWidth = Math.max(0.8, branch.width * 0.2 * (0.85 + 0.15 * front));
+          out.lineCap = "round";
+          out.lineJoin = "round";
+          out.beginPath();
+          out.moveTo(edge[0].x, edge[0].y);
+          for (let i = 1; i < count; i += 1) out.lineTo(edge[i].x, edge[i].y);
+          out.stroke();
+          out.restore();
+        }
+
+        function paintTrunk() {
+          const H = tree.h;
+          const W = tree.w;
+          const bottomY = tree.baseY + H * 0.024;
+          const topY = tree.baseY - H * 0.27;
+          const steps = 16;
+          const left = [];
+          const right = [];
+
+          for (let i = 0; i < steps; i += 1) {
+            const u = i / (steps - 1);
+            const y = bottomY + (topY - bottomY) * u;
+            const flare = 1 + 0.35 * Math.pow(1 - u, 7);
+            const halfW = W * (0.075 * (1 - u) + 0.017 * u) * 0.5 * flare;
+            left.push({ x: tree.cx - halfW, y: y });
+            right.push({ x: tree.cx + halfW, y: y });
+          }
+
+          out.save();
+
+          const grad = out.createLinearGradient(0, bottomY, 0, topY);
+          grad.addColorStop(0, "rgba(40, 16, 24, .9)");
+          grad.addColorStop(0.28, "rgba(54, 24, 32, .78)");
+          grad.addColorStop(0.68, "rgba(66, 30, 41, .36)");
+          grad.addColorStop(1, "rgba(66, 30, 41, 0)");
+          out.globalCompositeOperation = "source-over";
+          out.fillStyle = grad;
+          out.beginPath();
+          out.moveTo(left[0].x, left[0].y);
+          for (let i = 1; i < steps; i += 1) out.lineTo(left[i].x, left[i].y);
+          for (let i = steps - 1; i >= 0; i -= 1) out.lineTo(right[i].x, right[i].y);
+          out.closePath();
+          out.fill();
+
+          // 树干左侧的暖色轮廓光。
+          out.globalCompositeOperation = "lighter";
+          const rim = out.createLinearGradient(0, bottomY, 0, topY);
+          rim.addColorStop(0, "rgba(255, 207, 173, .62)");
+          rim.addColorStop(0.45, "rgba(255, 198, 188, .3)");
+          rim.addColorStop(1, "rgba(255, 198, 188, 0)");
+          out.strokeStyle = rim;
+          out.lineWidth = Math.max(1, W * 0.012);
+          out.lineCap = "round";
+          out.beginPath();
+          out.moveTo(left[0].x + (right[0].x - left[0].x) * 0.24, left[0].y);
+          for (let i = 1; i < steps; i += 1) {
+            out.lineTo(left[i].x + (right[i].x - left[i].x) * 0.24, left[i].y);
+          }
+          out.stroke();
+
+          // 树干中间一道很淡的木纹。
+          out.globalAlpha = 0.32;
+          out.strokeStyle = "rgba(255, 191, 173, .5)";
+          out.lineWidth = Math.max(0.8, W * 0.006);
+          out.beginPath();
+          for (let i = 0; i < steps; i += 1) {
+            const u = i / (steps - 1);
+            const x = tree.cx - W * 0.006 * Math.sin(u * 7.5);
+            if (i === 0) out.moveTo(x, left[i].y);
+            else out.lineTo(x, left[i].y);
+          }
+          out.stroke();
+          out.restore();
+        }
+
+        let index = 0;
+        while (index < projected.length && projected[index].depth < 0) {
+          paint(projected[index]);
+          index += 1;
+        }
+        paintTrunk();
+        while (index < projected.length) {
+          paint(projected[index]);
+          index += 1;
+        }
       }
 
       function drawSnow(t, dt) {
@@ -1746,6 +2695,7 @@
           drawStars(lightT);
           drawTree(t);
           drawGlints(t);
+          if (!webglTree) drawBranches(t, 0);
         }
 
         drawSnow(lightT, dt * motion);
@@ -1781,7 +2731,12 @@
       }
 
       function onMotionChange() {
-        reduced = motionQuery.matches;
+        const nextReduced = motionQuery.matches;
+        if (nextReduced !== reduced) {
+          const before = rotationAngle(elapsed);
+          reduced = nextReduced;
+          directionOffset = before - spinDirection * ((elapsed * TAU) / rotationPeriod());
+        }
         start();
       }
 
@@ -1904,7 +2859,15 @@
         dragX = event.clientX;
         dragTime = now;
 
-        const delta = dx * dragSensitivity;
+        // 左右两个方向都能拖：向哪边拖就向哪边转；松手后的惯性/自动旋转
+        // 会保持刚拖出来的方向，直到下一次拖动重新选择方向。
+        const delta = -dx * dragSensitivity;
+        const totalDx = event.clientX - dragStartX;
+        // 用整次拖动的方向来判断，哪怕鼠标事件很碎、拖得很慢，
+        // 向左拖超过几像素后自动旋转方向也会跟着切成向左。
+        if (dragMoved && Math.abs(totalDx) > 3) {
+          setSpinDirection(totalDx > 0 ? -1 : 1);
+        }
         manualRotation += delta;
         spinVelocity = Math.max(-6, Math.min(6, delta / dt));
         if (event.cancelable) event.preventDefault();
