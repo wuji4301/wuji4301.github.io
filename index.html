@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#050208">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="不要冷暴力我">
-<title>我们在一起的第 1 天</title>
+<title>不要冷暴力我</title>
 <style>
   @font-face {
     font-family: "Fraunces";
@@ -547,7 +547,7 @@
   </main>
 
   <div class="secret-message" id="secret-message" role="status" aria-live="polite" hidden>
-    <span>好嘛，我不急了，慢慢来</span>
+    <span>不要冷暴力我</span>
   </div>
 
   <script>
@@ -1343,6 +1343,8 @@
         if (!webglTree || !gl || !glBuffer || glCount === 0) return;
 
         const rot = rotationAngle(t) + manualRotation;
+        const compact = compactQuery.matches || tree.h < 470;
+        const trunkOverlayAlpha = compact ? 0.34 : 0.58;
         gl.depthMask(true);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -1373,7 +1375,7 @@
             trunkIndexCount,
             trunkIndexStart,
             gl.LEQUAL,
-            0.58,
+            trunkOverlayAlpha,
             1.0,
             rot
           );
@@ -1484,7 +1486,7 @@
         const unit = H / (compact ? 540 : 620);
 
         // 一大团细密的粉色粒子。密度随高度轻微起伏，形成若隐若现的枝层。
-        const cloudCount = compact ? 2000 : 7200;
+        const cloudCount = compact ? 3800 : 7200;
         for (let i = 0; i < cloudCount; i += 1) {
           const yNorm = 0.025 + Math.pow(Math.random(), 0.64) * 0.975;
           const half = Math.pow(yNorm, 0.7) * edgeNoise(yNorm);
@@ -1505,7 +1507,7 @@
         }
 
         // 一层层下垂的枝盘：每层若干根 3D 枝条，撑出真正的圣诞树层次。
-        const tierCount = compact ? 11 : 17;
+        const tierCount = compact ? 13 : 17;
         const armCount = compact ? 6 : 8;
         for (let tier = 0; tier < tierCount; tier += 1) {
           const t = 0.12 + (tier / (tierCount - 1)) * 0.84;
@@ -1532,7 +1534,7 @@
               droop: droop,
               longArm: longArm
             });
-            const steps = compact ? 8 : 12;
+            const steps = compact ? 10 : 12;
 
             for (let k = 0; k < steps; k += 1) {
               const u = (k + 0.5) / steps;
@@ -1555,7 +1557,7 @@
             const tipY = tierY + tree.h * tilt + droop + tree.h * 0.004;
             const tipSpread = (4 + Math.random() * 4) * unit;
 
-            for (let k = 0; k < (compact ? 4 : 6); k += 1) {
+            for (let k = 0; k < (compact ? 5 : 6); k += 1) {
               const x = tipX + (Math.random() - 0.5) * tipSpread * 2;
               const z = tipZ + (Math.random() - 0.5) * tipSpread * 2;
               const y = tipY + (Math.random() - 0.5) * tipSpread;
@@ -1583,7 +1585,7 @@
         }
 
         // 从树身里伸出的枝团，左右不完全对称，破掉规则的圆锥感。
-        const boughCount = compact ? 13 : 26;
+        const boughCount = compact ? 20 : 26;
         for (let b = 0; b < boughCount; b += 1) {
           const t = 0.16 + Math.random() * 0.82;
           const yNorm = Math.pow(t, 1.05);
@@ -1612,7 +1614,7 @@
         }
 
         // 轮廓外缘的细碎绒光。
-        const rimCount = compact ? 170 : 420;
+        const rimCount = compact ? 320 : 420;
         for (let i = 0; i < rimCount; i += 1) {
           const yNorm = 0.03 + Math.pow(Math.random(), 0.7) * 0.96;
           const half = Math.pow(yNorm, 0.7) * edgeNoise(yNorm);
@@ -1626,7 +1628,7 @@
         }
 
         // 轮廓上探出的枝尖，让树的边缘有层次。
-        const tuftCount = compact ? 11 : 18;
+        const tuftCount = compact ? 14 : 18;
         for (let i = 0; i < tuftCount; i += 1) {
           const t = 0.12 + (i / (tuftCount - 1)) * 0.82;
           const yNorm = Math.pow(t, 1.02);
@@ -1650,7 +1652,7 @@
         }
 
         // 树心的一层柔光，避免中间显得空。
-        const coreCount = compact ? 180 : 800;
+        const coreCount = compact ? 400 : 800;
         for (let i = 0; i < coreCount; i += 1) {
           const yNorm = 0.1 + Math.pow(Math.random(), 0.82) * 0.88;
           const half = Math.pow(yNorm, 0.7);
@@ -1663,7 +1665,7 @@
         }
 
         // 树身内部的一层暖光，让中心不至于空掉。
-        const bodyCount = compact ? 650 : 2800;
+        const bodyCount = compact ? 1400 : 2800;
         for (let i = 0; i < bodyCount; i += 1) {
           const yNorm = 0.06 + Math.pow(Math.random(), 0.72) * 0.93;
           const half = Math.pow(yNorm, 0.7);
@@ -1676,7 +1678,7 @@
         }
 
         // 柔光团，让整棵树像一团发光的粉色雾，而不是一圈轮廓。
-        const bloomCount = compact ? 90 : 320;
+        const bloomCount = compact ? 160 : 320;
         for (let i = 0; i < bloomCount; i += 1) {
           const yNorm = 0.08 + Math.pow(Math.random(), 0.72) * 0.92;
           const half = Math.pow(yNorm, 0.7);
@@ -1689,7 +1691,7 @@
         }
 
         // 树体内部极淡的薄雾，填补枝层间的暗部。
-        const mistCount = compact ? 500 : 1400;
+        const mistCount = compact ? 850 : 1400;
         for (let i = 0; i < mistCount; i += 1) {
           const yNorm = 0.03 + Math.pow(Math.random(), 0.68) * 0.97;
           const half = Math.pow(yNorm, 0.7) * edgeNoise(yNorm);
@@ -1703,7 +1705,7 @@
         }
 
         // 较大的星芒，制造照片里那种湿漉漉的闪光。
-        const sparkleCount = compact ? 110 : 320;
+        const sparkleCount = compact ? 190 : 320;
         for (let i = 0; i < sparkleCount; i += 1) {
           const yNorm = 0.06 + Math.pow(Math.random(), 0.78) * 0.92;
           const half = Math.pow(yNorm, 0.7);
@@ -1714,7 +1716,7 @@
         }
 
         // 一条螺旋灯带，每隔一小段挂一颗小灯珠，旋转时方向更清楚。
-        const spiralCount = compact ? 170 : 340;
+        const spiralCount = compact ? 250 : 340;
         const spiralPalette = [0, 1, 5, 1, 0];
         for (let i = 0; i < spiralCount; i += 1) {
           const u = (i + 0.5) / spiralCount;
@@ -1745,7 +1747,7 @@
         }
 
         // 玻璃质感的灯球：白、粉、香槟金和少量冰蓝，挂在树身外层。
-        const baubleCount = compact ? 16 : 34;
+        const baubleCount = compact ? 24 : 34;
         const baublePalette = [0, 1, 5, 3, 5, 2, 6, 1];
         for (let i = 0; i < baubleCount; i += 1) {
           const yNorm = 0.17 + Math.pow(Math.random(), 0.9) * 0.77;
@@ -1769,7 +1771,7 @@
         }
 
         // 细长的四芒星高光，让近景像碎钻一样有十字星芒。
-        const starSparkCount = compact ? 32 : 92;
+        const starSparkCount = compact ? 48 : 92;
         const starPalette = [0, 1, 0, 5, 1, 6];
         for (let i = 0; i < starSparkCount; i += 1) {
           const yNorm = 0.07 + Math.pow(Math.random(), 0.82) * 0.9;
@@ -1797,7 +1799,7 @@
 
         // 细小的硬质高光，近看是一粒粒碎钻。
         glints = [];
-        const glintCount = compact ? 600 : 2200;
+        const glintCount = compact ? 1000 : 2200;
         for (let i = 0; i < glintCount; i += 1) {
           const yNorm = 0.03 + Math.pow(Math.random(), 0.7) * 0.96;
           const ny = yNorm + (Math.random() - 0.5) * 0.014;
@@ -1826,7 +1828,7 @@
 
         // 树根附近堆积的雪与光点。
         ground = [];
-        const groundCount = compact ? 170 : 360;
+        const groundCount = compact ? 240 : 360;
         const groundPalette = [0, 1, 5, 1, 2, 0];
         for (let i = 0; i < groundCount; i += 1) {
           const spread = Math.pow(Math.random(), 0.72);
@@ -1901,6 +1903,7 @@
         const vertices = [];
         const indices = [];
         const FLOATS = 12;
+        const compact = compactQuery.matches || tree.h < 470;
 
         function addTube(path, radiusBase, radiusTip, tintBase, tintTip, sides, taperPower, flare, barkWobble, still) {
           const rows = path.length;
@@ -2023,8 +2026,8 @@
         const trunkIndexStart = indices.length;
         addTube(
           trunkPath,
-          W * 0.036,
-          W * 0.0016,
+          W * (compact ? 0.029 : 0.036),
+          W * (compact ? 0.0014 : 0.0016),
           [0.30, 0.18, 0.13],
           [0.38, 0.25, 0.19],
           14,
@@ -2051,8 +2054,8 @@
           }
           addTube(
             rootPath,
-            W * 0.0105,
-            W * 0.0015,
+            W * (compact ? 0.0082 : 0.0105),
+            W * (compact ? 0.0012 : 0.0015),
             [0.24, 0.15, 0.11],
             [0.32, 0.21, 0.16],
             6,
