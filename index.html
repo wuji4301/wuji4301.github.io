@@ -53,8 +53,12 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    cursor: grab;
+    cursor: default;
     touch-action: none;
+  }
+
+  body.is-over-tree {
+    cursor: grab;
   }
 
   body.is-dragging {
@@ -87,6 +91,15 @@
     position: fixed;
     inset: 0;
     z-index: 1;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  #snow-fx {
+    position: fixed;
+    inset: 0;
+    z-index: 3;
     width: 100%;
     height: 100%;
     pointer-events: none;
@@ -522,6 +535,7 @@
 <body>
   <canvas id="tree3d" aria-hidden="true"></canvas>
   <canvas id="scene" aria-hidden="true"></canvas>
+  <canvas id="snow-fx" aria-hidden="true"></canvas>
 
   <aside class="code-panel" aria-hidden="true">
     <div class="code-head">
@@ -782,6 +796,10 @@
       const ctx = canvas.getContext("2d", { alpha: true });
       if (!ctx) return;
 
+      const snowCanvas = document.getElementById("snow-fx");
+      const snowCtx = snowCanvas ? snowCanvas.getContext("2d", { alpha: true }) : null;
+      if (!snowCtx) return;
+
       const glCanvas = document.getElementById("tree3d");
       let gl = null;
       let glProgram = null;
@@ -813,6 +831,17 @@
         [255, 214, 170],
         [188, 222, 255]
       ];
+      const SNOW_TONES = [
+        { rgb: [244, 248, 255], fill: "rgba(244, 249, 255, .96)" },
+        { rgb: [211, 228, 255], fill: "rgba(214, 231, 255, .95)" },
+        { rgb: [255, 224, 243], fill: "rgba(255, 226, 244, .95)" },
+        { rgb: [224, 219, 255], fill: "rgba(227, 222, 255, .95)" }
+      ];
+      const SNOW_CLUMP_VARIANTS = 4;
+      const SNOW_CANOPY_SAMPLES = 256;
+      const SNOW_CANOPY_FIRST = 0.018;
+      const SNOW_CANOPY_LAST = 1.06;
+      const SNOW_PREWARM_SECONDS = 6;
 
       let width = 0;
       let height = 0;
@@ -830,6 +859,38 @@
       let ground = [];
       let stars = [];
       let snow = [];
+      let snowDeposits = [];
+      let snowClumps = [];
+      let snowGlows = [];
+      let snowCanopy = [];
+      let snowCanopyMaxR = 0;
+      let snowDrifts = [];
+      let snowDriftScratch = [];
+      let snowPending = [];
+      let snowPendingScratch = [];
+      let snowGroundBase = [];
+      let snowSpecks = [];
+      let snowPops = [];
+      let snowFallers = [];
+      let snowMaxDrift = 0;
+      let snowGrainCanvas = null;
+      let snowGrainBand = 0;
+      let snowCrowns = [];
+      let snowStaticRotation = null;
+      let snowTreeFrost = 0;
+      const snowPointer = {
+        active: false,
+        x: 0,
+        y: 0,
+        lastX: 0,
+        lastY: 0,
+        vx: 0,
+        vy: 0,
+        lastMove: 0,
+        lastDust: 0,
+        pointerId: null,
+        pointerType: "mouse"
+      };
       let motes = [];
       let raf = 0;
       let lastFrame = 0;
@@ -843,6 +904,7 @@
       let directionOffset = 0;
       let spinVelocity = 0;
       let dragging = false;
+      let dragPointerId = null;
       let dragX = 0;
       let dragTime = 0;
       let dragStartX = 0;
@@ -869,6 +931,97 @@
         grad.addColorStop(1, "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ",0)");
         g.fillStyle = grad;
         g.fillRect(0, 0, size, size);
+        return c;
+      }
+
+      // 一小团蓬松的枝头积雪。每一片都由四个略有差异的多瓣雪冠组成：
+      // 底缘是冷蓝的雪影，上面是不规则的粉雪小丘和细碎雪粒，避免再像椭圆形贴片。
+      function makeSnowClump(rgb, seed) {
+        const size = 64;
+        const c = document.createElement("canvas");
+        c.width = size;
+        c.height = size;
+        const g = c.getContext("2d");
+        const channels = rgb.join(",");
+        let state = (seed * 7919 + 109) >>> 0;
+        function rnd() {
+          state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+          return state / 4294967296;
+        }
+
+        g.save();
+        g.translate(32, 39);
+        g.scale(1, 0.4);
+        const belly = g.createRadialGradient(0, 0, 2, 0, 0, 27);
+        belly.addColorStop(0, "rgba(105, 132, 195, .5)");
+        belly.addColorStop(0.55, "rgba(127, 151, 209, .23)");
+        belly.addColorStop(1, "rgba(140, 163, 216, 0)");
+        g.fillStyle = belly;
+        g.beginPath();
+        g.arc(0, 0, 27, 0, TAU);
+        g.fill();
+        g.restore();
+
+        const lobes = [];
+        const count = 6;
+        for (let i = 0; i < count; i += 1) {
+          const u = i / (count - 1);
+          const t = u * 2 - 1;
+          const env = Math.pow(Math.max(0, 1 - t * t), 0.62);
+          lobes.push({
+            x: 11 + u * 42 + (rnd() - 0.5) * 5,
+            y: 39.5 - env * (6.2 + (seed % 2) * 2) - rnd() * 2.6,
+            rx: 6.8 + env * 8.2 + rnd() * 2.4,
+            ry: 4.8 + env * 6.4 + rnd() * 1.6
+          });
+        }
+        lobes.sort((a, b) => b.y - a.y);
+        for (let i = 0; i < lobes.length; i += 1) {
+          const lobe = lobes[i];
+          g.save();
+          g.translate(lobe.x, lobe.y);
+          g.scale(lobe.rx / lobe.ry, 1);
+          const r = lobe.ry;
+          const grad = g.createRadialGradient(
+            -r * 0.26,
+            -r * 0.34,
+            r * 0.04,
+            0,
+            0,
+            r * 1.02
+          );
+          grad.addColorStop(0, "rgba(255, 255, 255, .99)");
+          grad.addColorStop(0.34, "rgba(" + channels + ", .98)");
+          grad.addColorStop(0.68, "rgba(" + channels + ", .9)");
+          grad.addColorStop(0.87, "rgba(" + channels + ", .46)");
+          grad.addColorStop(1, "rgba(" + channels + ", 0)");
+          g.fillStyle = grad;
+          g.beginPath();
+          g.arc(0, 0, r, 0, TAU);
+          g.fill();
+          g.restore();
+        }
+
+        const shine = g.createRadialGradient(27, 24, 0, 27, 24, 15);
+        shine.addColorStop(0, "rgba(255, 255, 255, .58)");
+        shine.addColorStop(1, "rgba(255, 255, 255, 0)");
+        g.fillStyle = shine;
+        g.beginPath();
+        g.arc(27, 24, 15, 0, TAU);
+        g.fill();
+
+        // 雪晶粒：几粒粘在边缘的碎雪，让轮廓不那么整齐。
+        for (let i = 0; i < 12; i += 1) {
+          const gx = 11 + rnd() * 42;
+          const gy = 22 + rnd() * 17;
+          const gr = 0.5 + rnd() * 1.15;
+          g.fillStyle = i % 3 === 0
+            ? "rgba(122, 148, 207, " + (0.14 + rnd() * 0.14) + ")"
+            : "rgba(247, 251, 255, " + (0.3 + rnd() * 0.32) + ")";
+          g.beginPath();
+          g.ellipse(gx, gy, gr * 1.25, gr, rnd() * 1.2, 0, TAU);
+          g.fill();
+        }
         return c;
       }
 
@@ -1865,7 +2018,14 @@
             });
           }
 
-          branches.push({ pts: pts, width: width, alpha: alpha, kind: kind });
+          branches.push({
+            pts: pts,
+            width: width,
+            alpha: alpha,
+            kind: kind,
+            frostPhase: Math.random() * TAU,
+            frostAmount: 0.62 + Math.random() * 0.38
+          });
         }
 
         // 实体枝干不再单独随机选角度：直接沿用粒子叶簇的枝盘和方位，
@@ -2092,6 +2252,7 @@
           treeLayerRect = null;
           return;
         }
+        snowStaticRotation = webglTree ? null : rotationAngle(0) + manualRotation;
 
         const pad = auraPad + 12;
         const x0 = tree.cx - tree.w / 2 - pad;
@@ -2171,26 +2332,993 @@
         }
       }
 
+      function snowUnit() {
+        const compact = compactQuery.matches || tree.h < 470;
+        return Math.max(0.5, tree.h / (compact ? 540 : 620));
+      }
+
+      // 把树冠看成一个可下雪的立体表面。半径随高度先收窄再展开，
+      // 记录每个半径第一次碰到的树冠高度，雪花就不会穿过树枝掉到树脚。
+      function buildSnowCanopyProfile() {
+        snowCanopy = new Float32Array(SNOW_CANOPY_SAMPLES);
+        let reach = 0;
+        for (let i = 0; i < SNOW_CANOPY_SAMPLES; i += 1) {
+          const yNorm = SNOW_CANOPY_FIRST +
+            (SNOW_CANOPY_LAST - SNOW_CANOPY_FIRST) * (i / (SNOW_CANOPY_SAMPLES - 1));
+          const radius = coneHalf(yNorm) * 1.018;
+          if (radius > reach) reach = radius;
+          snowCanopy[i] = reach;
+        }
+        snowCanopyMaxR = reach;
+      }
+
+      function canopyHitY(wx, wz) {
+        if (!snowCanopy.length) return Infinity;
+        const r2 = wx * wx + wz * wz;
+        if (r2 > snowCanopyMaxR * snowCanopyMaxR) return Infinity;
+
+        const radius = Math.sqrt(r2);
+        let lo = 0;
+        let hi = snowCanopy.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (snowCanopy[mid] >= radius) hi = mid;
+          else lo = mid + 1;
+        }
+        const yNorm = SNOW_CANOPY_FIRST +
+          (SNOW_CANOPY_LAST - SNOW_CANOPY_FIRST) * (lo / (snowCanopy.length - 1));
+        return tree.top + yNorm * tree.h;
+      }
+
+      // 地面是一条缓缓起伏的雪线。每一列都有自己的厚度，落雪会把它垫高。
+      function groundBaseYAt(x) {
+        const H = tree.h;
+        const dx = (x - tree.cx) / Math.max(1, tree.w);
+        const roll =
+          Math.sin(x * 0.0061 + 0.9) * 0.5 +
+          Math.sin(x * 0.0143 + tree.cx * 0.011 + 2.2) * 0.28 +
+          Math.sin(x * 0.031 + 1.1) * 0.12;
+        const bank = -H * 0.012 * Math.exp(-dx * dx * 1.75);
+        return tree.baseY + H * 0.027 + roll * H * 0.0062 + bank;
+      }
+
+      function snowHash(x, y, seed) {
+        let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) +
+          Math.imul(seed, 1442695041);
+        h = Math.imul(h ^ (h >>> 13), 1274126177);
+        h ^= h >>> 16;
+        return (h >>> 0) / 4294967295;
+      }
+
+      function snowValueNoise(x, y, seed) {
+        const ix = Math.floor(x);
+        const iy = Math.floor(y);
+        const fx = x - ix;
+        const fy = y - iy;
+        const ux = fx * fx * (3 - 2 * fx);
+        const uy = fy * fy * (3 - 2 * fy);
+        const a = snowHash(ix, iy, seed);
+        const b = snowHash(ix + 1, iy, seed);
+        const c = snowHash(ix, iy + 1, seed);
+        const d = snowHash(ix + 1, iy + 1, seed);
+        const top = a + (b - a) * ux;
+        const bottom = c + (d - c) * ux;
+        return top + (bottom - top) * uy;
+      }
+
+      // 雪面不是一块纯色渐变。预先烘一张分形噪声纹理，运行时用 source-atop
+      // 叠在积雪内部：亮处是压实的粉雪，暗处是雪粒之间的蓝紫小缝。
+      function buildSnowGrainTexture() {
+        const band = Math.max(42, Math.min(150, height - tree.baseY + tree.h * 0.105));
+        snowGrainBand = band;
+        const w = Math.max(120, Math.ceil(width / 2));
+        const h = Math.max(20, Math.ceil(band / 2));
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const g = c.getContext("2d");
+        if (!g) {
+          snowGrainCanvas = null;
+          return;
+        }
+        const image = g.createImageData(w, h);
+        const data = image.data;
+        for (let y = 0; y < h; y += 1) {
+          for (let x = 0; x < w; x += 1) {
+            let value = 0;
+            let amp = 0.52;
+            let total = 0;
+            let sx = x / 3.8;
+            let sy = y / 2.8;
+            for (let octave = 0; octave < 4; octave += 1) {
+              value += snowValueNoise(sx, sy, 31 + octave * 53) * amp;
+              total += amp;
+              amp *= 0.55;
+              sx = sx * 2.11 + 4.1;
+              sy = sy * 2.07 + 1.7;
+            }
+            const delta = value / total - 0.5;
+            const offset = (y * w + x) * 4;
+            if (delta >= 0) {
+              data[offset] = 238;
+              data[offset + 1] = 245;
+              data[offset + 2] = 255;
+              data[offset + 3] = Math.min(124, delta * 2.7 * 255);
+            } else {
+              data[offset] = 38;
+              data[offset + 1] = 44;
+              data[offset + 2] = 100;
+              data[offset + 3] = Math.min(68, -delta * 1.55 * 255);
+            }
+          }
+        }
+        g.putImageData(image, 0, 0);
+        snowGrainCanvas = c;
+      }
+
+      function buildSnowGroundProfile() {
+        const bins = Math.max(64, Math.round(width / 7) + 1);
+        snowDrifts = new Float32Array(bins);
+        snowDriftScratch = new Float32Array(bins);
+        snowPending = new Float32Array(bins);
+        snowPendingScratch = new Float32Array(bins);
+        snowGroundBase = new Float32Array(bins);
+        snowMaxDrift = Math.max(10, Math.min(27, tree.h * 0.042));
+        for (let i = 0; i < bins; i += 1) {
+          snowGroundBase[i] = groundBaseYAt((i / (bins - 1)) * width);
+        }
+
+        // 只留几处风吹形成的雪窝：左边一小一大、右边一大一小，以及树脚下
+        // 被树干挡风堆起来的两座雪堆。其余地面保持很薄，让后来的落雪慢慢堆高。
+        const unit = snowUnit();
+        const foot = tree.cx / Math.max(1, width);
+        const seeds = [
+          [0.052, 9.4, 0.037],
+          [0.15, 3.8, 0.023],
+          [0.33, 2.8, 0.029],
+          [0.47, 4.0, 0.025],
+          [0.86, 11.2, 0.042],
+          [0.955, 4.4, 0.025],
+          [foot - 0.05, 5.8, 0.041],
+          [foot + 0.035, 7.4, 0.046],
+          [foot + 0.105, 2.8, 0.027]
+        ];
+        const seedBoost = width < 600 ? 1.15 : 1;
+        for (let m = 0; m < seeds.length; m += 1) {
+          const cx = seeds[m][0] * width;
+          const amp = seeds[m][1] * unit * seedBoost;
+          const sigma = Math.max(7, seeds[m][2] * width);
+          for (let i = 0; i < bins; i += 1) {
+            const x = (i / (bins - 1)) * width;
+            const d = (x - cx) / sigma;
+            if (Math.abs(d) > 3.2) continue;
+            snowDrifts[i] = Math.min(
+              snowMaxDrift,
+              snowDrifts[i] + amp * Math.exp(-0.5 * d * d)
+            );
+          }
+        }
+        buildSnowGrainTexture();
+      }
+
+      function snowGroundY(x) {
+        const bins = snowDrifts.length;
+        if (!bins) return height;
+        const p = Math.max(0, Math.min(bins - 1, (x / Math.max(1, width)) * (bins - 1)));
+        const i = Math.floor(p);
+        const j = Math.min(bins - 1, i + 1);
+        const k = p - i;
+        const base = snowGroundBase[i] * (1 - k) + snowGroundBase[j] * k;
+        const drift = snowDrifts[i] * (1 - k) + snowDrifts[j] * k;
+        return base - drift;
+      }
+
+      function addSnowDrift(x, amount) {
+        const bins = snowDrifts.length;
+        if (!bins) return;
+        const p = Math.max(0, Math.min(bins - 1, (x / Math.max(1, width)) * (bins - 1)));
+        const sigma = 1.25;
+        const first = Math.max(0, Math.floor(p - 4));
+        const last = Math.min(bins - 1, Math.ceil(p + 4));
+        const weights = [];
+        let total = 0;
+        for (let j = first; j <= last; j += 1) {
+          const d = (j - p) / sigma;
+          const w = Math.exp(-0.5 * d * d);
+          weights.push(w);
+          total += w;
+        }
+        if (!(total > 0)) return;
+        for (let j = first; j <= last; j += 1) {
+          const next = snowDrifts[j] + (amount * weights[j - first]) / total;
+          snowDrifts[j] = Math.max(0, Math.min(snowMaxDrift, next));
+        }
+      }
+
+      // 落雪先进入“待沉积”的雪层，而不是在触地那一帧把某几列直接抬高。
+      // 这里的分布更宽（默认 σ≈21px），并在随后的每一帧边扩散、边以
+      // 约 1 秒的时间常数慢慢沉到可见雪面上——单看一片雪，看不到台阶式跳高。
+      function queueSnowDeposit(x, amount, spread) {
+        const bins = snowPending.length;
+        if (!bins) return;
+        const p = Math.max(0, Math.min(bins - 1, (x / Math.max(1, width)) * (bins - 1)));
+        const sigma = spread || 3.0;
+        const first = Math.max(0, Math.floor(p - 3 * sigma));
+        const last = Math.min(bins - 1, Math.ceil(p + 3 * sigma));
+        const weights = [];
+        let total = 0;
+        for (let j = first; j <= last; j += 1) {
+          const d = (j - p) / sigma;
+          const w = Math.exp(-0.5 * d * d);
+          weights.push(w);
+          total += w;
+        }
+        if (!(total > 0)) return;
+        for (let j = first; j <= last; j += 1) {
+          const add = (amount * weights[j - first]) / total;
+          snowPending[j] = Math.min(snowMaxDrift * 1.6, snowPending[j] + add);
+        }
+      }
+
+      function integrateSnowPending(dt) {
+        const bins = snowPending.length;
+        if (bins < 3 || !(dt > 0)) return;
+        const k = Math.min(0.12, dt * 3.6);
+        snowPendingScratch[0] = snowPending[0];
+        snowPendingScratch[bins - 1] = snowPending[bins - 1];
+        for (let i = 1; i < bins - 1; i += 1) {
+          snowPendingScratch[i] = snowPending[i] +
+            k * (snowPending[i - 1] - 2 * snowPending[i] + snowPending[i + 1]);
+        }
+        for (let i = 0; i < bins; i += 1) snowPending[i] = snowPendingScratch[i];
+
+        const release = 1 - Math.exp(-dt / 1.1);
+        for (let i = 0; i < bins; i += 1) {
+          const want = snowPending[i] * release;
+          if (want <= 0) continue;
+          const room = snowMaxDrift - snowDrifts[i];
+          if (room <= 0) continue;
+          const take = Math.min(want, room);
+          snowDrifts[i] += take;
+          snowPending[i] -= take;
+        }
+      }
+
+      function diffuseSnowDrifts(dt) {
+        const bins = snowDrifts.length;
+        if (bins < 3 || !(dt > 0)) return;
+        const k = Math.min(0.04, dt * 0.16);
+
+        snowDriftScratch[0] = snowDrifts[0];
+        snowDriftScratch[bins - 1] = snowDrifts[bins - 1];
+        for (let i = 1; i < bins - 1; i += 1) {
+          snowDriftScratch[i] =
+            snowDrifts[i] + k * (snowDrifts[i - 1] - 2 * snowDrifts[i] + snowDrifts[i + 1]);
+        }
+
+        snowDrifts[0] = snowDriftScratch[0];
+        snowDrifts[bins - 1] = snowDriftScratch[bins - 1];
+        for (let i = 1; i < bins - 1; i += 1) {
+          snowDrifts[i] = snowDriftScratch[i] +
+            k * (snowDriftScratch[i - 1] - 2 * snowDriftScratch[i] + snowDriftScratch[i + 1]);
+        }
+      }
+
+      // 雪堆不是被整体抹平的：相邻列超过安息坡度时才向下滑一点。
+      // 这样会留下有厚度的圆顶、缓坡和清楚的低谷，而不是一条平均的亮带。
+      function relaxSnowDrifts() {
+        const bins = snowDrifts.length;
+        if (bins < 3) return;
+        const maxStep = 2.45;
+        for (let pass = 0; pass < 2; pass += 1) {
+          for (let i = 0; i < bins - 1; i += 1) {
+            const diff = snowDrifts[i] - snowDrifts[i + 1];
+            if (diff > maxStep) {
+              const move = (diff - maxStep) * 0.36;
+              snowDrifts[i] -= move;
+              snowDrifts[i + 1] += move;
+            } else if (diff < -maxStep) {
+              const move = (-diff - maxStep) * 0.36;
+              snowDrifts[i] += move;
+              snowDrifts[i + 1] -= move;
+            }
+          }
+        }
+      }
+
+      // 雪脊上的小雪团只放在已经有厚雪的地方；雪堆被踩低或堆高后会跟着雪面走。
+      function seedSnowCrowns() {
+        snowCrowns = [];
+        const unit = snowUnit();
+        const bins = snowDrifts.length;
+        if (!bins) return;
+        const target = width < 600 ? 8 : 15;
+        let tries = 0;
+        while (snowCrowns.length < target && tries < target * 24) {
+          tries += 1;
+          const x = Math.random() * width;
+          const idx = Math.round((x / Math.max(1, width)) * (bins - 1));
+          const rel = snowDrifts[idx] / snowMaxDrift;
+          if (rel < 0.16 || Math.random() > rel * rel) continue;
+          let crowded = false;
+          for (let i = 0; i < snowCrowns.length; i += 1) {
+            if (Math.abs(snowCrowns[i].x - x) < Math.max(16, width * 0.028)) {
+              crowded = true;
+              break;
+            }
+          }
+          if (crowded) continue;
+          const size = (width < 600 ? 10 : 16) +
+            Math.random() * (width < 600 ? 8 : 14);
+          snowCrowns.push({
+            x: x,
+            size: size * unit,
+            aspect: 0.46 + Math.random() * 0.13,
+            tone: Math.random() < 0.72 ? 0 : 1,
+            variant: Math.floor(Math.random() * SNOW_CLUMP_VARIANTS),
+            alpha: 0.44 + Math.random() * 0.23,
+            tilt: (Math.random() - 0.5) * 0.16
+          });
+        }
+      }
+
       function resetFlake(flake, initial) {
-        flake.x = Math.random() * width;
-        flake.y = initial ? Math.random() * height : -12 - Math.random() * 40;
-        flake.r = 0.55 + Math.random() * 1.9;
-        flake.vy = 8 + Math.random() * 28;
-        flake.vx = (Math.random() - 0.5) * 8;
+        const unit = snowUnit();
+        flake.r = (0.55 + Math.pow(Math.random(), 1.55) * 2.25) *
+          Math.max(0.8, Math.min(1.15, unit));
+        flake.vy = 34 + Math.random() * 38 + flake.r * 8;
+        flake.wind = 2 + (Math.random() - 0.5) * 15;
+        flake.sway = 6 + Math.random() * 18;
+        flake.swayFreq = 0.55 + Math.random() * 0.9;
         flake.phase = Math.random() * TAU;
-        flake.sway = 3 + Math.random() * 13;
-        flake.alpha = 0.14 + Math.random() * 0.55;
-        flake.pink = Math.random() > 0.72;
+        flake.twinkle = 0.8 + Math.random() * 1.7;
+        flake.alpha = 0.3 + Math.random() * 0.54;
+        const toneRoll = Math.random();
+        flake.tone = toneRoll < 0.68 ? 0 : (toneRoll < 0.88 ? 1 : (toneRoll < 0.965 ? 2 : 3));
+        flake.sparkle = Math.random() < 0.09;
+        flake.ix = 0;
+        flake.iy = 0;
+
+        // 每片雪有自己的前后景深；只有真正落在树冠半径里的雪才会挂上枝头。
+        flake.wz = (Math.random() * 2 - 1) * tree.w * 0.64;
+        const camera = tree.w * 2.6 || 1;
+        flake.wx = (Math.random() * width - tree.cx) * (camera + flake.wz) / camera;
+
+        if (initial) {
+          const hit = canopyHitY(flake.wx, flake.wz);
+          if (hit < Infinity) {
+            const limit = hit - flake.wz * 0.02 - 8;
+            flake.y = -24 + Math.random() * Math.max(6, limit + 24);
+          } else {
+            flake.y = -24 + Math.random() * (height + 48);
+          }
+        } else {
+          flake.y = -18 - Math.random() * Math.max(32, height * 0.09);
+        }
+      }
+
+      function addSnowPop(x, y, onTree, radius, tone) {
+        snowPops.push({
+          x: x,
+          y: y,
+          onTree: onTree,
+          radius: radius,
+          tone: tone,
+          age: 0,
+          duration: onTree ? 0.42 : 0.52
+        });
+        if (snowPops.length > 48) snowPops.shift();
+      }
+
+      function snowPointerRadius() {
+        return Math.max(64, Math.min(110, tree.w * 0.22));
+      }
+
+      // WebGL 不可用时，树的 2D 回退图层是静态烘焙的；雪也应固定在同一视角，
+      // 不能在静止的树上自顾自地旋转。正常 WebGL 模式下则始终跟随树当前角度。
+      function snowSceneRotation(rawT) {
+        return snowStaticRotation !== null
+          ? snowStaticRotation
+          : rotationAngle(rawT) + manualRotation;
+      }
+
+      function projectSnowDeposit(d, rawT) {
+        const rot = snowSceneRotation(rawT);
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        const camera = tree.w * 2.6;
+        const xr = d.x * cosR + d.z * sinR;
+        const zr = d.z * cosR - d.x * sinR;
+        const persp = camera / (camera + zr);
+        return {
+          x: tree.cx + xr * persp,
+          y: d.y + zr * 0.02,
+          xr: xr,
+          zr: zr,
+          persp: persp
+        };
+      }
+
+      // 把一团挂雪摘下枝头，变成带切向初速度的飞雪。角速度越大，
+      // 切向甩得越远；再叠一点向外的离心力和随机抖动，像真的被抖下来。
+      function detachSnowDeposit(index, rawT, boost) {
+        const d = snowDeposits[index];
+        if (!d) return;
+        snowDeposits.splice(index, 1);
+
+        const p = projectSnowDeposit(d, rawT);
+        const rr = Math.hypot(d.x, d.z) || 1;
+        const omega = Math.max(-7, Math.min(7, spinVelocity || 0));
+        const speed = Math.abs(omega);
+        const extra = boost || 0;
+        const sourceSize = d.displaySize !== undefined ? d.displaySize : d.size;
+        const size = Math.max(5, sourceSize * p.persp * 0.92);
+        const side = d.x / rr;
+        const vx = omega * p.zr * p.persp * 0.66 +
+          side * speed * 31 +
+          (Math.random() - 0.5) * (58 + 70 * extra) +
+          (snowPointer.active ? snowPointer.vx * 0.016 : 0);
+        const vy = -20 - Math.random() * 34 - speed * 5 -
+          Math.random() * (30 + 55 * extra);
+
+        snowFallers.push({
+          x: p.x,
+          y: p.y,
+          vx: Math.max(-320, Math.min(320, vx)),
+          vy: Math.max(-260, vy),
+          size: size,
+          aspect: Math.min(0.98, d.aspect + 0.14),
+          variant: d.variant || 0,
+          tone: d.tone,
+          tilt: d.tilt,
+          spin: (Math.random() - 0.5) * 4.2 + omega * 0.42,
+          age: 0,
+          phase: Math.random() * TAU,
+          wobble: 4 + Math.random() * 7,
+          wobbleFreq: 1.4 + Math.random() * 2.1,
+          heavy: true,
+          mass: (6.5 + size * 1.8) * snowUnit(),
+          drag: 1.3 + Math.random() * 0.5,
+          gravity: 300 + size * 9
+        });
+        spawnSnowPowder(
+          p.x,
+          p.y,
+          1 + (Math.random() < 0.45 ? 1 : 0),
+          0.4 + Math.min(0.3, speed * 0.04),
+          vx * 0.14,
+          vy * 0.18
+        );
+      }
+
+      function shedSnowNearPointer(x, y, rawT, radius, count, boost) {
+        if (!snowDeposits.length) return 0;
+        const hits = [];
+        for (let i = 0; i < snowDeposits.length; i += 1) {
+          const p = projectSnowDeposit(snowDeposits[i], rawT);
+          const d = Math.hypot(p.x - x, p.y - y);
+          if (d <= radius) hits.push({ index: i, dist: d });
+        }
+        hits.sort((a, b) => a.dist - b.dist);
+        const chosen = hits.slice(0, Math.max(0, count));
+        chosen.sort((a, b) => b.index - a.index);
+        for (let i = 0; i < chosen.length; i += 1) {
+          detachSnowDeposit(chosen[i].index, rawT, boost);
+        }
+        return chosen.length;
+      }
+
+      // 轻雪粉：被手指、鼠标或者枝头落下来的雪团溅起来，很快又落回雪堆。
+      function spawnSnowPowder(x, y, count, power, vxBias, vyBias) {
+        const unit = snowUnit();
+        for (let i = 0; i < count; i += 1) {
+          const angle = Math.random() * TAU;
+          snowFallers.push({
+            x: x + (Math.random() - 0.5) * 16,
+            y: y - Math.random() * 4,
+            vx: (vxBias || 0) * 0.3 + Math.cos(angle) * (20 + Math.random() * 68) * power,
+            vy: (vyBias || 0) * 0.22 - (15 + Math.random() * 52) * power,
+            size: (1.0 + Math.random() * 2.1) * unit,
+            aspect: 1,
+            tone: Math.random() < 0.66 ? 0 : (Math.random() < 0.7 ? 1 : 2),
+            tilt: 0,
+            spin: 0,
+            age: 0,
+            phase: Math.random() * TAU,
+            wobble: 0,
+            wobbleFreq: 1,
+            heavy: false,
+            mass: (0.16 + Math.random() * 0.2) * unit,
+            drag: 2.15 + Math.random() * 0.8,
+            gravity: 120 + Math.random() * 65
+          });
+        }
+      }
+
+      // 点按空气或划过雪花时的一阵小风：靠近指尖的雪片会被推开一点。
+      function applySnowGust(x, y, radius, power, vx, vy) {
+        const camera = tree.w * 2.6;
+        const biasX = vx || 0;
+        const biasY = vy || 0;
+        let touched = 0;
+
+        for (let i = 0; i < snow.length; i += 1) {
+          const f = snow[i];
+          const persp = camera / (camera + f.wz);
+          const fx = tree.cx + f.wx * persp;
+          const fy = f.y + f.wz * 0.02;
+          const dx = fx - x;
+          const dy = fy - y;
+          const dist = Math.hypot(dx, dy);
+          if (dist >= radius) continue;
+          const falloff = 1 - dist / radius;
+          const strength = falloff * falloff * power;
+          const nx = dist > 0.01 ? dx / dist : Math.cos(i * 1.7 + 0.4);
+          const ny = dist > 0.01 ? dy / dist : Math.sin(i * 1.7 + 0.4);
+          f.ix += (nx * 135 + biasX * 0.55) * strength;
+          f.iy += (ny * 100 - 46 + biasY * 0.3) * strength;
+          touched += 1;
+        }
+
+        for (let i = 0; i < snowFallers.length; i += 1) {
+          const f = snowFallers[i];
+          const dx = f.x - x;
+          const dy = f.y - y;
+          const dist = Math.hypot(dx, dy);
+          if (dist >= radius) continue;
+          const falloff = 1 - dist / radius;
+          const strength = falloff * falloff * power;
+          const nx = dist > 0.01 ? dx / dist : 0;
+          const ny = dist > 0.01 ? dy / dist : -1;
+          f.vx += (nx * 125 + biasX * 0.22) * strength;
+          f.vy += (ny * 100 - 24 + biasY * 0.15) * strength;
+          touched += 1;
+        }
+        return touched;
+      }
+
+      function puffGroundSnow(x, y) {
+        if (!snowDrifts.length) return false;
+        const sx = Math.max(0, Math.min(width, x));
+        const surfaceY = snowGroundY(sx);
+        if (y < surfaceY - 30 || y > height) return false;
+
+        addSnowDrift(sx, -Math.min(5.8 * snowUnit(), snowMaxDrift * 0.22));
+        spawnSnowPowder(
+          sx,
+          Math.min(surfaceY, snowGroundY(sx)) - 1,
+          8,
+          1.05,
+          (snowPointer.vx || 0) * 0.25,
+          -14
+        );
+        applySnowGust(sx, surfaceY - 8, snowPointerRadius() * 0.74, 0.62, 0, -30);
+        addSnowPop(sx, surfaceY - 1, false, 1.35, 0);
+        return true;
+      }
+
+      // 鼠标点击或手指轻点：枝头会抖下一小撮雪，雪面会扬起雪粉，
+      // 点在空中也会把附近的雪片轻轻吹开。
+      function touchSnowAt(x, y, onTree) {
+        const radius = snowPointerRadius();
+        applySnowGust(x, y, radius, 1, 0, 0);
+        if (onTree) {
+          shedSnowNearPointer(
+            x,
+            y,
+            elapsed,
+            Math.max(74, tree.w * 0.2),
+            3,
+            0.88
+          );
+          addSnowPop(x, y, true, 1.05, 0);
+          return;
+        }
+        if (puffGroundSnow(x, y)) return;
+        addSnowPop(x, y, true, 0.85, Math.random() < 0.5 ? 0 : 2);
+      }
+
+      function rememberSnowPointer(event, now) {
+        const p = snowPointer;
+        const x = event.clientX;
+        const y = event.clientY;
+        const dt = Math.max(8, now - p.lastMove) / 1000;
+        if (!p.active || p.pointerId !== event.pointerId) {
+          p.vx = 0;
+          p.vy = 0;
+        } else {
+          p.vx = Math.max(-1200, Math.min(1200, (x - p.lastX) / dt));
+          p.vy = Math.max(-1200, Math.min(1200, (y - p.lastY) / dt));
+        }
+        p.active = true;
+        p.x = x;
+        p.y = y;
+        p.lastX = x;
+        p.lastY = y;
+        p.lastMove = now;
+        p.pointerId = event.pointerId;
+        p.pointerType = event.pointerType || "mouse";
+      }
+
+      // 雪花碰到树冠后，把接触点从世界坐标转回树的本地坐标。
+      // 之后无论树怎么转、被拖到哪个方向，这团雪都还挂在同一根枝头。
+      function landSnowOnTree(flake, groundY, rawT, prewarm) {
+        const rot = snowSceneRotation(rawT);
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        const lx = flake.wx * cosR - flake.wz * sinR;
+        const lz = flake.wz * cosR + flake.wx * sinR;
+        const size = (4.4 + flake.r * 3.6 + Math.random() * 2.6) * snowUnit();
+
+        // 让新雪略微向附近的枝层靠拢，沿着每一层树枝形成停雪，而不是
+        // 均匀糊在整棵树上。只做很小的吸附；雪仍落在树冠表面上。
+        let ax = lx;
+        let az = lz;
+        let ay = groundY;
+        let closest = null;
+        let closestDist = Infinity;
+        for (let i = 0; i < whorlTiers.length; i += 1) {
+          const dist = Math.abs(whorlTiers[i].tierY - groundY);
+          if (dist < closestDist) {
+            closest = whorlTiers[i];
+            closestDist = dist;
+          }
+        }
+        if (closest && closestDist <= tree.h * 0.036) {
+          const yNorm = Math.max(
+            0.02,
+            Math.min(1.06, (closest.tierY - tree.top) / Math.max(1, tree.h))
+          );
+          const allowed = coneHalf(yNorm) * 1.018 * (0.98 + Math.random() * 0.035);
+          const rr = Math.hypot(ax, az) || 1;
+          if (rr > allowed) {
+            ax *= allowed / rr;
+            az *= allowed / rr;
+          }
+          ay = closest.tierY + (Math.random() - 0.5) * tree.h * 0.009;
+        }
+
+        // 让后来的雪优先落到同一层、同一处已有的雪帽上，把它慢慢养厚，
+        // 而不是每来一片雪就凭空多出一颗同样大小的白色小球。
+        let host = null;
+        let hostDist = Infinity;
+        for (let i = 0; i < snowDeposits.length; i += 1) {
+          const d = snowDeposits[i];
+          const dBase = d.baseY !== undefined ? d.baseY : d.y + d.size * 0.12;
+          if (Math.abs(dBase - ay) > tree.h * 0.033) continue;
+          const dist = Math.hypot(d.x - ax, d.z - az);
+          if (dist < (d.size + size) * 1.42 && dist < hostDist) {
+            host = d;
+            hostDist = dist;
+          }
+        }
+        if (host) {
+          const unit = snowUnit();
+          const compact = compactQuery.matches || tree.h < 470;
+          const cap = (compact ? 19 : 26) * unit;
+          const base = host.baseY !== undefined ? host.baseY : host.y + host.size * 0.12;
+          host.size = Math.min(cap, host.size + (2.0 + size * 0.18) * unit);
+          host.baseY = base;
+          host.grip = Math.min(1.55, (host.grip || 0.8) + 0.05);
+          host.tilt *= 0.93;
+          host.aspect = Math.max(0.55, host.aspect - 0.012);
+          if (!prewarm) {
+            const p = projectSnowDeposit(host, rawT);
+            addSnowPop(p.x, p.y, true, Math.min(1.2, flake.r * 0.55), host.tone);
+          }
+          return;
+        }
+
+        const shownSize = prewarm ? size : size * 0.55;
+        snowDeposits.push({
+          x: ax,
+          z: az,
+          baseY: ay,
+          y: ay - shownSize * 0.12,
+          size: size,
+          displaySize: shownSize,
+          tone: flake.tone,
+          alpha: 0.76 + Math.random() * 0.22,
+          phase: Math.random() * TAU,
+          speed: 0.7 + Math.random() * 1.4,
+          age: prewarm ? 1 : 0,
+          sparkle: Math.random() < 0.24,
+          tilt: (Math.random() - 0.5) * 0.42,
+          aspect: 0.62 + Math.random() * 0.23,
+          variant: Math.floor(Math.random() * SNOW_CLUMP_VARIANTS),
+          grip: 0.6 + Math.random() * 0.8
+        });
+        const limit = compactQuery.matches || tree.h < 470 ? 240 : 420;
+        if (snowDeposits.length > limit) {
+          snowDeposits.splice(0, snowDeposits.length - limit);
+        }
+
+        if (!prewarm) {
+          const camera = tree.w * 2.6;
+          const xr = ax * cosR + az * sinR;
+          const zr = az * cosR - ax * sinR;
+          const persp = camera / (camera + zr);
+          addSnowPop(
+            tree.cx + xr * persp,
+            ay - size * 0.12 + zr * 0.02,
+            true,
+            flake.r,
+            flake.tone
+          );
+        }
+      }
+
+      function landSnowOnGround(flake, sx, prewarm) {
+        const unit = snowUnit();
+        // 雪片触地后会沿坡面滚一小段，堆到低处；迎风坡则更容易留住雪。
+        const leftY = snowGroundY(Math.max(0, sx - 4));
+        const rightY = snowGroundY(Math.min(width, sx + 4));
+        const slide = Math.max(-6, Math.min(6, (rightY - leftY) * 1.9));
+        const heapX = Math.max(0, Math.min(width, sx + slide));
+        queueSnowDeposit(heapX, (2.8 + flake.r * 2.8) * unit, 3.0);
+        const size = (0.7 + flake.r * 1.05) * unit;
+        snowSpecks.push({
+          x: sx,
+          depth: 0.5 + Math.random() * 3.2,
+          size: size,
+          tone: flake.tone,
+          alpha: 0.36 + Math.random() * 0.38,
+          phase: Math.random() * TAU,
+          speed: 0.65 + Math.random() * 1.5,
+          glow: Math.random() < 0.16
+        });
+        if (snowSpecks.length > 260) snowSpecks.splice(0, snowSpecks.length - 260);
+
+        if (!prewarm) {
+          addSnowPop(sx, snowGroundY(sx), false, flake.r, flake.tone);
+        }
+      }
+
+      function stepSnow(lightT, rawT, dt, prewarm) {
+        if (!(dt > 0)) return;
+        const camera = tree.w * 2.6;
+        const driftSpeed = tree.w * 0.002;
+        const now = performance.now();
+        const pointerLive = !prewarm && snowPointer.active &&
+          now - snowPointer.lastMove < 155;
+        const pX = snowPointer.x;
+        const pY = snowPointer.y;
+        const pRadius = snowPointerRadius();
+        const pAge = now - snowPointer.lastMove;
+        const pvx = pointerLive && pAge < 100 ? snowPointer.vx : 0;
+        const pvy = pointerLive && pAge < 100 ? snowPointer.vy : 0;
+        const pSpeed = Math.hypot(pvx, pvy);
+        const pointerDrag = Math.exp(-2.8 * dt);
+
+        for (let i = 0; i < snow.length; i += 1) {
+          const f = snow[i];
+          f.wx += (f.wind + Math.sin(lightT * f.swayFreq + f.phase) * f.sway + driftSpeed + f.ix) * dt;
+          f.y += (f.vy + Math.cos(lightT * f.swayFreq * 0.7 + f.phase) * 4 + f.iy) * dt;
+          f.ix *= pointerDrag;
+          f.iy *= pointerDrag;
+
+          const persp = camera / (camera + f.wz);
+          const sx = tree.cx + f.wx * persp;
+          const sy = f.y + f.wz * 0.02;
+
+          // 鼠标或指尖经过时带起一小阵风，把附近的雪片旋开。
+          if (pointerLive && pSpeed > 18) {
+            const dx = sx - pX;
+            const dy = sy - pY;
+            const dist = Math.hypot(dx, dy);
+            if (dist < pRadius) {
+              const falloff = 1 - dist / pRadius;
+              const strength = falloff * falloff;
+              const nx = dist > 0.01 ? dx / dist : 0;
+              const ny = dist > 0.01 ? dy / dist : -1;
+              f.ix += (pvx * 1.32 + nx * 58) * strength * dt;
+              f.iy += (pvy * 1.05 + ny * 44 - 17) * strength * dt;
+            }
+          }
+
+          const hitY = canopyHitY(f.wx, f.wz);
+
+          if (hitY < Infinity && sy >= hitY) {
+            landSnowOnTree(f, hitY - f.wz * 0.02, rawT, prewarm);
+            resetFlake(f, false);
+            continue;
+          }
+
+          const groundY = snowGroundY(sx);
+          if (sy + f.r * 0.2 >= groundY) {
+            landSnowOnGround(f, sx, prewarm);
+            resetFlake(f, false);
+            continue;
+          }
+
+          if (f.y > height + 36 || sx < -40 || sx > width + 40) {
+            resetFlake(f, false);
+          }
+        }
+
+        integrateSnowPending(dt);
+        relaxSnowDrifts();
+        diffuseSnowDrifts(dt);
+        const growEase = 1 - Math.exp(-dt * 2.4);
+        for (let i = 0; i < snowDeposits.length; i += 1) {
+          const d = snowDeposits[i];
+          if (d.displaySize === undefined) d.displaySize = d.size;
+          d.displaySize += (d.size - d.displaySize) * growEase;
+          if (d.baseY !== undefined) d.y = d.baseY - d.displaySize * 0.12;
+          if (d.age < 1) d.age = Math.min(1, d.age + dt * 4.2);
+        }
+        snowTreeFrost += (snowTreeLoad() - snowTreeFrost) * (1 - Math.exp(-dt * 1.5));
+
+        if (!prewarm) {
+          // 指针扫过枝头：快速的鼠标悬停/手指掠过会带走沿路的积雪。
+          if (pointerLive && pAge < 145 && pSpeed > 80) {
+            if (pSpeed > 150 && snowDeposits.length) {
+              const brushRadius = Math.max(50, Math.min(84, tree.w * 0.155));
+              let brushed = 0;
+              for (let i = snowDeposits.length - 1; i >= 0 && brushed < 5; i -= 1) {
+                const p = projectSnowDeposit(snowDeposits[i], rawT);
+                const dist = Math.hypot(p.x - pX, p.y - pY);
+                if (dist >= brushRadius) continue;
+                const falloff = 1 - dist / brushRadius;
+                const chance = dt * Math.min(11, pSpeed * 0.017) * 1.25 * falloff * falloff;
+                if (Math.random() < chance) {
+                  detachSnowDeposit(i, rawT, 0.38 + Math.min(0.7, pSpeed / 850));
+                  brushed += 1;
+                }
+              }
+            }
+
+            // 快速划过雪面会带起一线雪粉。
+            if (pSpeed > 70 && now - snowPointer.lastDust > 44) {
+              const surfaceY = snowGroundY(pX);
+              if (pY > surfaceY - 28 && pY < height + 10) {
+                spawnSnowPowder(
+                  pX + (Math.random() - 0.5) * 18,
+                  Math.min(surfaceY, height) - 2,
+                  1 + (pSpeed > 330 ? 1 : 0),
+                  0.55 + Math.min(0.6, pSpeed / 700),
+                  pvx * 0.22,
+                  pvy * 0.12
+                );
+                snowPointer.lastDust = now;
+              }
+            }
+          }
+
+          // 拖着树快速转、或松手后的惯性，都能把枝头的积雪一层层甩出去。
+          const shake = Math.abs(spinVelocity);
+          if (shake > 0.55 && snowDeposits.length) {
+            let budget = Math.min(
+              7,
+              Math.ceil(dt * (shake - 0.45) * snowDeposits.length * 0.16)
+            );
+            for (let i = snowDeposits.length - 1; i >= 0 && budget > 0; i -= 1) {
+              const d = snowDeposits[i];
+              const rr = Math.hypot(d.x, d.z) / Math.max(1, tree.w * 0.5);
+              const chance = dt * (shake - 0.45) * 0.4 *
+                Math.min(1.45, 0.6 + rr) / (d.grip || 1);
+              if (Math.random() < chance) {
+                detachSnowDeposit(i, rawT, 0.4 + Math.min(0.8, shake / 6));
+                budget -= 1;
+              }
+            }
+          }
+
+          updateSnowFallers(dt, pointerLive, pvx, pvy, pX, pY, pRadius);
+        }
+
+        for (let i = snowPops.length - 1; i >= 0; i -= 1) {
+          snowPops[i].age += dt;
+          if (snowPops[i].age >= snowPops[i].duration) snowPops.splice(i, 1);
+        }
+      }
+
+      function updateSnowFallers(dt, pointerLive, pvx, pvy, pX, pY, pRadius) {
+        const count = snowFallers.length;
+        for (let i = count - 1; i >= 0; i -= 1) {
+          const f = snowFallers[i];
+          f.age += dt;
+          f.tilt += f.spin * dt;
+
+          const damping = Math.exp(-(f.heavy ? f.drag : 2.1) * dt);
+          f.vx *= damping;
+          f.vy = f.vy * damping + f.gravity * dt;
+
+          if (pointerLive && (pvx || pvy)) {
+            const dx = f.x - pX;
+            const dy = f.y - pY;
+            const dist = Math.hypot(dx, dy);
+            if (dist < pRadius) {
+              const falloff = 1 - dist / pRadius;
+              const strength = falloff * falloff;
+              const nx = dist > 0.01 ? dx / dist : 0;
+              const ny = dist > 0.01 ? dy / dist : -1;
+              f.vx += (pvx * 0.55 + nx * 130) * strength * dt;
+              f.vy += (pvy * 0.3 + ny * 95 - 16) * strength * dt;
+            }
+          }
+
+          const wobble = f.heavy
+            ? Math.sin(f.age * f.wobbleFreq * 5.8 + f.phase) * f.wobble
+            : 0;
+          f.x += (f.vx + wobble) * dt;
+          f.y += f.vy * dt;
+          if (f.x < -40 || f.x > width + 40) {
+            snowFallers.splice(i, 1);
+            continue;
+          }
+
+          const groundY = snowGroundY(f.x);
+          if (f.y + f.size * (f.heavy ? 0.12 : 0.25) >= groundY) {
+            if (f.heavy) {
+              queueSnowDeposit(f.x, f.mass, 3.7 + Math.min(1.3, f.size * 0.06));
+              addSnowPop(f.x, groundY, false, Math.max(0.75, f.size * 0.22), f.tone);
+              const speckSize = Math.max(1, f.size * 0.16);
+              snowSpecks.push({
+                x: f.x,
+                depth: 0.5 + Math.random() * 2.8,
+                size: speckSize,
+                tone: f.tone,
+                alpha: 0.46 + Math.random() * 0.34,
+                phase: Math.random() * TAU,
+                speed: 0.65 + Math.random() * 1.5,
+                glow: Math.random() < 0.22
+              });
+              if (snowSpecks.length > 300) snowSpecks.splice(0, snowSpecks.length - 300);
+              if (count < 230) {
+                spawnSnowPowder(
+                  f.x,
+                  groundY - 1,
+                  2 + Math.floor(Math.random() * 3),
+                  0.55 + Math.min(0.5, Math.abs(f.vy) / 450),
+                  f.vx * 0.18,
+                  0
+                );
+              }
+            } else if (f.mass > 0) {
+              queueSnowDeposit(f.x, f.mass, 2.8);
+            }
+            snowFallers.splice(i, 1);
+            continue;
+          }
+
+          if (f.y > height + 40) snowFallers.splice(i, 1);
+        }
+        if (snowFallers.length > 280) {
+          snowFallers.splice(0, snowFallers.length - 280);
+        }
+      }
+
+      function prewarmSnow() {
+        const dt = 1 / 30;
+        const steps = Math.round(SNOW_PREWARM_SECONDS / dt);
+        for (let i = 0; i < steps; i += 1) {
+          const t = i * dt;
+          stepSnow(t, t, dt, true);
+        }
+        seedSnowCrowns();
       }
 
       function buildSnow() {
         snow = [];
-        const count = Math.max(64, Math.min(150, Math.round((width * height) / 12000)));
+        snowDeposits = [];
+        snowSpecks = [];
+        snowPops = [];
+        snowFallers = [];
+        snowTreeFrost = 0;
+        buildSnowCanopyProfile();
+        buildSnowGroundProfile();
+
+        const count = Math.round(Math.max(96, Math.min(220, (width * height) / 7200)));
         for (let i = 0; i < count; i += 1) {
           const flake = {};
           resetFlake(flake, true);
           snow.push(flake);
         }
+
+        // 只预演一小阵雪：第一眼就能看到几处真实堆起来的雪丘和薄薄一层枝头薄雪，
+        // 剩下的高度和更厚的雪帽，都留给之后一片片真实落下的雪慢慢长出来。
+        prewarmSnow();
       }
 
       function buildMotes() {
@@ -2246,6 +3374,9 @@
         canvas.width = Math.max(1, Math.round(width * dpr));
         canvas.height = Math.max(1, Math.round(height * dpr));
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        snowCanvas.width = canvas.width;
+        snowCanvas.height = canvas.height;
+        snowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
         layout();
         buildAura();
@@ -2615,29 +3746,563 @@
         }
       }
 
-      function drawSnow(t, dt) {
+      // 覆在实体枝条上缘的薄雪。它不是均匀的白线：每一根枝条都有自己的
+      // 积雪相位和厚薄，某些段落覆着雪帽，另一些段落仍露出酒红色的枝干。
+      // 雪量随枝头挂雪的数量变化，甩雪后这些雪脊也会一并变薄、消失。
+      function snowTreeLoad() {
+        let total = 0;
+        for (let i = 0; i < snowDeposits.length; i += 1) {
+          total += snowDeposits[i].size;
+        }
+        const compact = compactQuery.matches || tree.h < 470;
+        return Math.min(1, total / (compact ? 230 : 520));
+      }
+
+      function drawBranchFrost(ctx, rawT) {
+        if (!branches.length) return;
+        const load = snowTreeFrost;
+        if (load < 0.04) return;
+
+        const rot = snowSceneRotation(rawT);
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        const camera = tree.w * 2.6;
+        const radiusMax = tree.w / 2 + 1;
+
+        ctx.save();
+        ctx.globalCompositeOperation = "source-over";
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        function strokeRun(run) {
+          if (run.length < 2) return;
+          let hwSum = 0;
+          let snowSum = 0;
+          let zrSum = 0;
+          for (let k = 0; k < run.length; k += 1) {
+            hwSum += run[k].hw;
+            snowSum += run[k].snow;
+            zrSum += run[k].zr;
+          }
+          const front = Math.max(0, Math.min(1, 0.5 + (zrSum / run.length) / radiusMax * 0.5));
+          const avgHw = hwSum / run.length;
+          const strength = load * (0.32 + 0.42 * front) *
+            run[0].branch.frostAmount * (0.5 + 0.5 * (snowSum / run.length));
+          if (strength < 0.04) return;
+
+          // 极淡的冷蓝雪影，贴着枝条下缘压出一条厚度。
+          ctx.strokeStyle = "rgba(104, 128, 186, " + Math.min(0.3, strength * 0.36) + ")";
+          ctx.lineWidth = Math.max(1.3, avgHw * 1.25 + 0.7);
+          ctx.beginPath();
+          for (let k = 0; k < run.length; k += 1) {
+            if (k === 0) ctx.moveTo(run[k].hx, run[k].hy + 1.2);
+            else ctx.lineTo(run[k].hx, run[k].hy + 1.2);
+          }
+          ctx.stroke();
+
+          // 粉雪本身：上缘亮、略带不规则宽度。
+          ctx.strokeStyle = "rgba(237, 244, 255, " + Math.min(0.86, strength) + ")";
+          ctx.lineWidth = Math.max(1.2, avgHw * 1.36 + 0.45);
+          ctx.beginPath();
+          for (let k = 0; k < run.length; k += 1) {
+            if (k === 0) ctx.moveTo(run[k].hx, run[k].hy);
+            else ctx.lineTo(run[k].hx, run[k].hy);
+          }
+          ctx.stroke();
+
+          // 雪帽受光处的高光。
+          ctx.strokeStyle = "rgba(255, 255, 255, " + Math.min(0.44, strength * 0.62) + ")";
+          ctx.lineWidth = Math.max(0.65, avgHw * 0.56);
+          ctx.beginPath();
+          for (let k = 0; k < run.length; k += 1) {
+            if (k === 0) ctx.moveTo(run[k].hx - 0.2, run[k].hy - 0.45);
+            else ctx.lineTo(run[k].hx - 0.2, run[k].hy - 0.45);
+          }
+          ctx.stroke();
+        }
+
+        for (let b = 0; b < branches.length; b += 1) {
+          const branch = branches[b];
+          const pts = [];
+          for (let k = 0; k < branch.pts.length; k += 1) {
+            const p = branch.pts[k];
+            const xr = p.x * cosR + p.z * sinR;
+            const zr = p.z * cosR - p.x * sinR;
+            const persp = camera / (camera + zr);
+            const wave = Math.sin(p.u * 4.7 + branch.frostPhase) +
+              Math.sin(p.u * 9.1 + branch.frostPhase * 1.7) * 0.38 + 0.35;
+            pts.push({
+              x: tree.cx + xr * persp,
+              y: p.y + zr * 0.02,
+              zr: zr,
+              persp: persp,
+              u: p.u,
+              snow: Math.max(0, Math.min(1, (wave + 0.12) * 0.78)),
+              branch: branch
+            });
+          }
+
+          for (let k = 0; k < pts.length; k += 1) {
+            const p = pts[k];
+            const prev = pts[Math.max(0, k - 1)];
+            const next = pts[Math.min(pts.length - 1, k + 1)];
+            const tx = next.x - prev.x;
+            const ty = next.y - prev.y;
+            const len = Math.max(0.001, Math.hypot(tx, ty));
+            let nx = -ty / len;
+            let ny = tx / len;
+            if (ny > 0) {
+              nx = -nx;
+              ny = -ny;
+            }
+            const taper = 0.06 + 0.94 * Math.pow(1 - p.u, 1.55);
+            const hw = Math.max(0.45, branch.width * p.persp * taper * 0.5);
+            p.hw = hw;
+            p.hx = p.x + nx * (hw * 0.7 + 0.2);
+            p.hy = p.y + ny * (hw * 0.7 + 0.2);
+          }
+
+          let run = [];
+          for (let k = 0; k < pts.length; k += 1) {
+            const p = pts[k];
+            const covered = p.u > 0.06 && p.u < 0.985 && p.snow > 0.34;
+            if (covered) {
+              run.push(p);
+            } else {
+              strokeRun(run);
+              run = [];
+            }
+          }
+          strokeRun(run);
+        }
+        ctx.restore();
+      }
+
+      function drawTreeSnow(rawT, lightT) {
+        if (!snowClumps.length) return;
+        const ctx = snowCtx;
+        const rot = snowSceneRotation(rawT);
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        const camera = tree.w * 2.6;
+        const radiusMax = tree.w / 2 + 1;
+
+        drawBranchFrost(ctx, rawT);
+        if (!snowDeposits.length) return;
+
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
+        for (let i = 0; i < snowDeposits.length; i += 1) {
+          const d = snowDeposits[i];
+          if (!d.sparkle && d.age >= 0.7) continue;
+          const xr = d.x * cosR + d.z * sinR;
+          const zr = d.z * cosR - d.x * sinR;
+          const persp = camera / (camera + zr);
+          const front = Math.max(-1, Math.min(1, zr / radiusMax));
+          const face = 0.56 + 0.44 * (front * 0.5 + 0.5);
+          const settle = 1 - Math.pow(1 - d.age, 3);
+          const x = tree.cx + xr * persp;
+          const y = d.y + zr * 0.02;
+          const shownSize = d.displaySize !== undefined ? d.displaySize : d.size;
+          const widthPx = shownSize * persp;
+          const twinkle = 0.65 + 0.35 * Math.sin(lightT * d.speed + d.phase);
+          const halo = widthPx * 2.15;
+          ctx.globalAlpha = Math.min(
+            1,
+            d.alpha * face * twinkle * (d.age < 0.7 ? 0.62 * (1 - d.age / 0.7) + 0.2 : 0.26)
+          );
+          ctx.drawImage(snowGlows[d.tone], x - halo / 2, y - halo / 2, halo, halo);
+        }
+
+        ctx.globalCompositeOperation = "source-over";
+        for (let i = 0; i < snowDeposits.length; i += 1) {
+          const d = snowDeposits[i];
+          const xr = d.x * cosR + d.z * sinR;
+          const zr = d.z * cosR - d.x * sinR;
+          const persp = camera / (camera + zr);
+          const front = Math.max(-1, Math.min(1, zr / radiusMax));
+          const face = 0.56 + 0.44 * (front * 0.5 + 0.5);
+          const settle = 1 - Math.pow(1 - d.age, 3);
+          const x = tree.cx + xr * persp;
+          const y = d.y + zr * 0.02;
+          const shownSize = d.displaySize !== undefined ? d.displaySize : d.size;
+          const widthPx = shownSize * persp;
+          const heightPx = widthPx * d.aspect;
+          const breathe = 0.92 + 0.08 * Math.sin(lightT * d.speed * 0.7 + d.phase);
+          ctx.globalAlpha = Math.min(
+            1,
+            d.alpha * face * breathe * (0.58 + 0.42 * settle)
+          );
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(d.tilt);
+          ctx.drawImage(
+            snowClumps[d.tone][d.variant || 0],
+            -widthPx / 2,
+            -heightPx * 0.56,
+            widthPx,
+            heightPx
+          );
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      function traceSnowSurface(out) {
+        const bins = snowDrifts.length;
+        if (!bins) return;
+        let px = 0;
+        let py = snowGroundBase[0] - snowDrifts[0];
+        out.beginPath();
+        out.moveTo(px, py);
+        for (let i = 1; i < bins; i += 1) {
+          const x = (width * i) / (bins - 1);
+          const y = snowGroundBase[i] - snowDrifts[i];
+          const mx = (px + x) * 0.5;
+          const my = (py + y) * 0.5;
+          out.quadraticCurveTo(px, py, mx, my);
+          px = x;
+          py = y;
+        }
+        out.lineTo(width, py);
+      }
+
+      function drawGroundSnow(lightT) {
+        const bins = snowDrifts.length;
+        if (!bins) return;
+        const ctx = snowCtx;
+
+        let crest = height;
+        let lowDrift = Infinity;
+        let highDrift = -Infinity;
+        for (let i = 0; i < bins; i += 1) {
+          crest = Math.min(crest, snowGroundBase[i] - snowDrifts[i]);
+          lowDrift = Math.min(lowDrift, snowDrifts[i]);
+          highDrift = Math.max(highDrift, snowDrifts[i]);
+        }
+
+        ctx.save();
+        const grad = ctx.createLinearGradient(0, crest - 6, 0, height + 4);
+        grad.addColorStop(0, "rgba(250, 251, 255, .98)");
+        grad.addColorStop(0.14, "rgba(235, 240, 253, .96)");
+        grad.addColorStop(0.36, "rgba(204, 214, 241, .88)");
+        grad.addColorStop(0.62, "rgba(148, 159, 202, .68)");
+        grad.addColorStop(0.84, "rgba(94, 98, 149, .4)");
+        grad.addColorStop(1, "rgba(45, 44, 88, .08)");
+
+        traceSnowSurface(ctx);
+        ctx.lineTo(width + 1, height + 1);
+        ctx.lineTo(-1, height + 1);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // 雪脊下方压一道很淡的冷紫阴影，起伏的雪丘就会有厚度。
+        ctx.save();
+        ctx.translate(0, 2.6);
+        ctx.globalAlpha = 0.32;
+        ctx.strokeStyle = "rgba(40, 45, 102, .58)";
+        ctx.lineWidth = 2.6;
+        ctx.lineJoin = "round";
+        traceSnowSurface(ctx);
+        ctx.stroke();
+        ctx.restore();
+
+        // 雪层内部的粉雪颗粒与蓝紫小缝（只画在已有雪体里）。
+        if (snowGrainCanvas) {
+          ctx.save();
+          ctx.globalCompositeOperation = "source-atop";
+          ctx.globalAlpha = 0.52;
+          ctx.drawImage(snowGrainCanvas, 0, crest - 6, width, snowGrainBand);
+          ctx.restore();
+        }
+
+        // 沿着雪脊趴着一些松软的小雪团，打破光滑的曲线轮廓。
+        if (snowCrowns.length && snowClumps.length) {
+          ctx.save();
+          ctx.globalCompositeOperation = "source-over";
+          for (let i = 0; i < snowCrowns.length; i += 1) {
+            const c = snowCrowns[i];
+            const cw = c.size;
+            const chh = cw * c.aspect;
+            ctx.globalAlpha = c.alpha;
+            ctx.save();
+            ctx.translate(c.x, snowGroundY(c.x) + cw * 0.055);
+            ctx.rotate(c.tilt);
+            ctx.drawImage(
+              snowClumps[c.tone][c.variant],
+              -cw / 2,
+              -chh * 0.62,
+              cw,
+              chh
+            );
+            ctx.restore();
+          }
+          ctx.restore();
+        }
+
+        // 只在隆起的坡顶留柔光：雪堆越高的地方越亮，低洼处只留一点清辉，
+        // 这样雪脊不再是一条从头亮到尾的发光带。
+        ctx.globalCompositeOperation = "lighter";
+        ctx.strokeStyle = "rgba(250, 253, 255, .84)";
+        ctx.lineWidth = 1.15;
+        ctx.lineJoin = "round";
+        ctx.shadowColor = "rgba(197, 219, 255, .52)";
+        ctx.shadowBlur = 5;
+        ctx.globalAlpha = 0.32;
+        traceSnowSurface(ctx);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        const driftRange = Math.max(0.001, highDrift - lowDrift);
+        for (let i = 0; i < bins - 1; i += 1) {
+          const level = Math.max(
+            0,
+            Math.min(1, ((snowDrifts[i] + snowDrifts[i + 1]) * 0.5 - lowDrift) / driftRange)
+          );
+          ctx.globalAlpha = 0.12 + 0.52 * Math.pow(level, 1.28);
+          ctx.beginPath();
+          ctx.moveTo((width * i) / (bins - 1), snowGroundBase[i] - snowDrifts[i]);
+          ctx.lineTo(
+            (width * (i + 1)) / (bins - 1),
+            snowGroundBase[i + 1] - snowDrifts[i + 1]
+          );
+          ctx.stroke();
+        }
+        ctx.shadowBlur = 0;
+
+        // 落在雪面上的小冰晶会随雪层一起抬高，并保留各自的微闪节奏。
+        for (let i = 0; i < snowSpecks.length; i += 1) {
+          const s = snowSpecks[i];
+          if (s.x < -4 || s.x > width + 4) continue;
+          const flicker = 0.62 + 0.38 * Math.sin(lightT * s.speed + s.phase);
+          const alpha = s.alpha * flicker;
+          if (alpha < 0.04) continue;
+
+          const x = s.x;
+          const y = snowGroundY(x) + s.depth;
+          ctx.globalAlpha = Math.min(1, alpha);
+          if (s.glow) {
+            const size = s.size * 3.3;
+            ctx.drawImage(snowGlows[s.tone], x - size / 2, y - size / 2, size, size);
+          } else {
+            ctx.fillStyle = SNOW_TONES[s.tone].fill;
+            ctx.beginPath();
+            ctx.arc(x, y, Math.max(0.45, s.size * 0.5), 0, TAU);
+            ctx.fill();
+          }
+        }
+
+        // 让雪面重新接住页面的暗角：两侧和底部渐暗，融进夜色里，
+        // 而不是像一条悬在画面上的纯白亮带。
+        ctx.globalCompositeOperation = "source-atop";
+        ctx.globalAlpha = 1;
+        ctx.shadowBlur = 0;
+        const bounce = ctx.createRadialGradient(
+          tree.cx,
+          tree.baseY - tree.h * 0.015,
+          0,
+          tree.cx,
+          tree.baseY,
+          Math.max(tree.w * 0.95, width * 0.34)
+        );
+        bounce.addColorStop(0, "rgba(255, 182, 228, .24)");
+        bounce.addColorStop(0.48, "rgba(255, 158, 220, .08)");
+        bounce.addColorStop(1, "rgba(255, 158, 220, 0)");
+        ctx.fillStyle = bounce;
+        ctx.fillRect(0, crest - 10, width, height - crest + 16);
+
+        const edge = ctx.createLinearGradient(0, 0, width, 0);
+        edge.addColorStop(0, "rgba(8, 6, 28, .54)");
+        edge.addColorStop(0.06, "rgba(8, 6, 28, .38)");
+        edge.addColorStop(0.16, "rgba(8, 6, 28, .15)");
+        edge.addColorStop(0.32, "rgba(8, 6, 28, 0)");
+        edge.addColorStop(0.68, "rgba(8, 6, 28, 0)");
+        edge.addColorStop(0.84, "rgba(8, 6, 28, .15)");
+        edge.addColorStop(0.94, "rgba(8, 6, 28, .38)");
+        edge.addColorStop(1, "rgba(8, 6, 28, .54)");
+        ctx.fillStyle = edge;
+        ctx.fillRect(0, crest - 10, width, height - crest + 16);
+
+        const settle = ctx.createLinearGradient(0, crest - 3, 0, height + 3);
+        settle.addColorStop(0, "rgba(14, 13, 45, 0)");
+        settle.addColorStop(0.5, "rgba(14, 13, 45, .06)");
+        settle.addColorStop(1, "rgba(11, 10, 37, .34)");
+        ctx.fillStyle = settle;
+        ctx.fillRect(0, crest - 10, width, height - crest + 16);
+        ctx.restore();
+      }
+
+      function drawSnowfall(lightT) {
+        const camera = tree.w * 2.6;
+        const ctx = snowCtx;
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.lineCap = "round";
 
         for (let i = 0; i < snow.length; i += 1) {
           const f = snow[i];
-          if (dt > 0) {
-            f.y += f.vy * dt;
-            f.x += (f.vx + Math.sin(t * 0.5 + f.phase) * f.sway * 0.1) * dt;
-            if (f.y > height + 14) resetFlake(f, false);
-            if (f.x < -14) f.x = width + 14;
-            if (f.x > width + 14) f.x = -14;
+          const persp = camera / (camera + f.wz);
+          const x = tree.cx + f.wx * persp;
+          const y = f.y + f.wz * 0.02;
+          if (x < -24 || x > width + 24 || y < -24 || y > height + 24) continue;
+
+          const shimmer = 0.76 + 0.24 * Math.sin(lightT * f.twinkle + f.phase);
+          const alpha = Math.min(1, f.alpha * shimmer);
+          const r = f.r * persp;
+
+          if (f.r > 1.0) {
+            const halo = r * 8;
+            ctx.globalAlpha = alpha * 0.27;
+            ctx.drawImage(snowGlows[f.tone], x - halo / 2, y - halo / 2, halo, halo);
           }
 
-          const shimmer = 0.72 + 0.28 * Math.sin(t * 1.2 + f.phase);
-          ctx.globalAlpha = Math.min(1, f.alpha * shimmer);
-          ctx.fillStyle = f.pink ? "rgba(255, 202, 233, .9)" : "rgba(255, 246, 252, .92)";
+          ctx.globalAlpha = alpha * (f.r > 1.45 ? 0.8 : 0.94);
+          ctx.fillStyle = SNOW_TONES[f.tone].fill;
+          const tilt = Math.sin(lightT * f.swayFreq * 0.8 + f.phase) * 0.7;
           ctx.beginPath();
-          ctx.arc(f.x, f.y, f.r, 0, TAU);
+          ctx.ellipse(
+            x,
+            y,
+            r * (1 + 0.08 * Math.sin(lightT * f.swayFreq + f.phase)),
+            r * 0.84,
+            tilt,
+            0,
+            TAU
+          );
           ctx.fill();
+
+          // 少数较大的雪片带着很淡的六芒星，近看才看得出晶形。
+          if (f.sparkle && f.r > 1.2) {
+            ctx.globalAlpha = alpha * 0.46;
+            ctx.strokeStyle = SNOW_TONES[f.tone].fill;
+            ctx.lineWidth = Math.max(0.55, r * 0.24);
+            for (let arm = 0; arm < 3; arm += 1) {
+              const angle = tilt + (arm * Math.PI) / 3;
+              const dx = Math.cos(angle) * r * 2.25;
+              const dy = Math.sin(angle) * r * 2.25;
+              ctx.beginPath();
+              ctx.moveTo(x - dx, y - dy);
+              ctx.lineTo(x + dx, y + dy);
+              ctx.stroke();
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawSnowFallers(lightT) {
+        if (!snowFallers.length) return;
+        const ctx = snowCtx;
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.globalCompositeOperation = "lighter";
+
+        for (let i = 0; i < snowFallers.length; i += 1) {
+          const f = snowFallers[i];
+          if (f.heavy) {
+            const speed = Math.hypot(f.vx, f.vy);
+            if (speed > 90) {
+              const trail = Math.min(22, Math.max(4, speed * 0.032));
+              ctx.globalAlpha = Math.min(0.34, speed / 950);
+              ctx.strokeStyle = SNOW_TONES[f.tone].fill;
+              ctx.lineWidth = Math.max(1, f.size * 0.16);
+              ctx.beginPath();
+              ctx.moveTo(f.x - (f.vx / speed) * trail, f.y - (f.vy / speed) * trail);
+              ctx.lineTo(f.x, f.y);
+              ctx.stroke();
+            }
+            const halo = f.size * 1.75;
+            ctx.globalAlpha = 0.17 + Math.min(0.12, speed / 1800);
+            ctx.drawImage(snowGlows[f.tone], f.x - halo / 2, f.y - halo / 2, halo, halo);
+          } else {
+            const pulse = 0.7 + 0.3 * Math.sin(lightT * 3.1 + f.phase);
+            ctx.globalAlpha = Math.min(1, 0.5 + 0.34 * pulse);
+            ctx.fillStyle = SNOW_TONES[f.tone].fill;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, Math.max(0.55, f.size), 0, TAU);
+            ctx.fill();
+          }
         }
 
+        ctx.globalCompositeOperation = "source-over";
+        for (let i = 0; i < snowFallers.length; i += 1) {
+          const f = snowFallers[i];
+          if (!f.heavy) continue;
+          const widthPx = f.size;
+          const heightPx = widthPx * f.aspect;
+          ctx.save();
+          ctx.translate(f.x, f.y);
+          ctx.rotate(f.tilt);
+          ctx.globalAlpha = 0.9;
+          ctx.drawImage(
+            snowClumps[f.tone][f.variant || 0],
+            -widthPx / 2,
+            -heightPx / 2,
+            widthPx,
+            heightPx
+          );
+          ctx.restore();
+        }
         ctx.restore();
+      }
+
+      function drawSnowPops(lightT) {
+        if (!snowPops.length) return;
+        const ctx = snowCtx;
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (let i = 0; i < snowPops.length; i += 1) {
+          const p = snowPops[i];
+          const u = Math.max(0, Math.min(1, p.age / p.duration));
+          const alpha = Math.pow(1 - u, 2);
+          if (p.onTree) {
+            const size = (6 + u * 15) * Math.max(0.75, Math.min(1.15, p.radius));
+            ctx.globalAlpha = alpha * 0.92;
+            ctx.drawImage(
+              snowGlows[p.tone],
+              p.x - size / 2,
+              p.y - size / 2,
+              size,
+              size
+            );
+            ctx.globalAlpha = alpha * 0.78;
+            ctx.strokeStyle = SNOW_TONES[p.tone].fill;
+            ctx.lineWidth = 0.8;
+            const reach = 3.2 + u * 5.5;
+            ctx.beginPath();
+            ctx.moveTo(p.x - reach, p.y);
+            ctx.lineTo(p.x + reach, p.y);
+            ctx.moveTo(p.x, p.y - reach * 0.8);
+            ctx.lineTo(p.x, p.y + reach * 0.8);
+            ctx.stroke();
+          } else {
+            ctx.globalAlpha = alpha * 0.78;
+            ctx.strokeStyle = SNOW_TONES[p.tone].fill;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.ellipse(
+              p.x,
+              p.y,
+              2.4 + u * 9.5 * Math.max(0.7, p.radius),
+              0.9 + u * 2.1,
+              0,
+              0,
+              TAU
+            );
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawSnow(lightT, rawT, dt) {
+        snowCtx.clearRect(0, 0, width, height);
+        stepSnow(lightT, rawT, dt, false);
+        drawGroundSnow(lightT);
+        drawTreeSnow(rawT, lightT);
+        drawSnowfall(lightT);
+        drawSnowFallers(lightT);
+        drawSnowPops(lightT);
       }
 
       function drawMotes(t, dt) {
@@ -2701,7 +4366,7 @@
           if (!webglTree) drawBranches(t, 0);
         }
 
-        drawSnow(lightT, dt * motion);
+        drawSnow(lightT, t, dt * motion);
         if (!reduced) drawMotes(t, dt);
       }
 
@@ -2744,6 +4409,12 @@
       }
 
       sprites = COLORS.map(makeGlow);
+      snowGlows = SNOW_TONES.map((tone) => makeGlow(tone.rgb));
+      snowClumps = SNOW_TONES.map((tone, toneIndex) =>
+        Array.from({ length: SNOW_CLUMP_VARIANTS }, (_, variant) =>
+          makeSnowClump(tone.rgb, toneIndex * SNOW_CLUMP_VARIANTS + variant)
+        )
+      );
       try {
         initWebGL();
       } catch (err) {
@@ -2772,12 +4443,21 @@
       function isTreePoint(x, y) {
         if (!tree.h) return false;
 
-        const pad = Math.max(24, tree.w * 0.06);
-        if (y < tree.top - pad || y > tree.baseY + pad) return false;
+        // 只认圣诞树本身：顶部给星星留一点位置，底部到树脚为止；
+        // 再往下是雪堆，点在那里应该扬雪，而不是抓住树。
+        if (y < tree.top - tree.h * 0.05 || y > tree.baseY - tree.h * 0.006) return false;
+        if (snowDrifts.length && y > tree.baseY - tree.h * 0.09 &&
+            y >= snowGroundY(x) - 2) {
+          return false;
+        }
+        const dx = Math.abs(x - tree.cx);
 
+        if (y < tree.top + tree.h * 0.05) {
+          return dx <= Math.max(tree.h * 0.045, tree.w * 0.055);
+        }
         const yNorm = Math.max(0, Math.min(1, (y - tree.top) / tree.h));
-        const half = (tree.w / 2) * Math.pow(yNorm, 0.7) + pad;
-        return Math.abs(x - tree.cx) <= half;
+        const half = coneHalf(yNorm) * 1.03 + Math.max(10, tree.w * 0.022);
+        return dx <= half;
       }
 
       function resetTreeTaps() {
@@ -2819,6 +4499,26 @@
         }, 4500);
       }
 
+      function updateTreeHover(event) {
+        if (!event || event.pointerType !== "mouse") return;
+        document.body.classList.toggle(
+          "is-over-tree",
+          !dragging && isTreePoint(event.clientX, event.clientY)
+        );
+      }
+
+      function releaseSnowPointer(event) {
+        if (event && event.pointerId !== undefined && snowPointer.pointerId !== null &&
+            event.pointerId !== snowPointer.pointerId) {
+          return;
+        }
+        if (!event || event.type !== "pointerup" || event.pointerType !== "mouse") {
+          snowPointer.active = false;
+          snowPointer.vx = 0;
+          snowPointer.vy = 0;
+        }
+      }
+
       document.addEventListener("pointerdown", (event) => {
         if (event.button !== 0 || event.isPrimary === false) return;
         if (isInteractiveTarget(event.target)) {
@@ -2826,28 +4526,44 @@
           return;
         }
 
-        if (!isTreePoint(event.clientX, event.clientY)) resetTreeTaps();
+        const now = performance.now();
+        const onTree = isTreePoint(event.clientX, event.clientY);
+        rememberSnowPointer(event, now);
+        if (onTree) {
+          if (event.pointerType === "mouse") document.body.classList.add("is-over-tree");
+          dragging = true;
+          dragPointerId = event.pointerId;
+          dragX = event.clientX;
+          dragTime = now;
+          dragStartX = event.clientX;
+          dragStartY = event.clientY;
+          dragStartTime = now;
+          dragMoved = false;
+          spinVelocity = 0;
+          document.body.classList.add("is-dragging");
 
-        dragging = true;
-        dragX = event.clientX;
-        dragTime = performance.now();
-        dragStartX = event.clientX;
-        dragStartY = event.clientY;
-        dragStartTime = performance.now();
-        dragMoved = false;
-        spinVelocity = 0;
-        document.body.classList.add("is-dragging");
-
-        try {
-          if (event.target && event.target.setPointerCapture) {
-            event.target.setPointerCapture(event.pointerId);
+          try {
+            if (event.target && event.target.setPointerCapture) {
+              event.target.setPointerCapture(event.pointerId);
+            }
+          } catch (err) {
+            // 触摸设备不支持捕获时忽略，仍可正常拖动。
           }
-        } catch (err) {
-          // 触摸设备不支持捕获时忽略，仍可正常拖动。
+        } else {
+          resetTreeTaps();
+          if (event.pointerType === "mouse") document.body.classList.remove("is-over-tree");
         }
+
+        // 只有按在圣诞树上才会抓住它旋转；按在其他地方只和雪互动。
+        touchSnowAt(event.clientX, event.clientY, onTree);
       }, { passive: true });
 
       window.addEventListener("pointermove", (event) => {
+        if (dragging && dragPointerId !== null && event.pointerId !== dragPointerId) return;
+        if (event.isPrimary === false) return;
+        const now = performance.now();
+        rememberSnowPointer(event, now);
+        updateTreeHover(event);
         if (!dragging) return;
 
         if (!dragMoved &&
@@ -2856,7 +4572,6 @@
           resetTreeTaps();
         }
 
-        const now = performance.now();
         const dx = event.clientX - dragX;
         const dt = Math.max(8, now - dragTime) / 1000;
         dragX = event.clientX;
@@ -2877,10 +4592,21 @@
       }, { passive: false });
 
       function endDrag(event) {
-        if (!dragging) return;
+        if (!dragging) {
+          releaseSnowPointer(event);
+          updateTreeHover(event);
+          return;
+        }
+        if (event && event.pointerId !== undefined && dragPointerId !== null &&
+            event.pointerId !== dragPointerId) {
+          return;
+        }
 
         dragging = false;
+        dragPointerId = null;
         document.body.classList.remove("is-dragging");
+        releaseSnowPointer(event);
+        updateTreeHover(event);
 
         if (!event || event.type !== "pointerup" || typeof event.clientX !== "number") {
           resetTreeTaps();
@@ -2901,6 +4627,20 @@
       window.addEventListener("pointerup", endDrag);
       window.addEventListener("pointercancel", endDrag);
       window.addEventListener("blur", endDrag);
+      window.addEventListener("blur", () => {
+        document.body.classList.remove("is-over-tree");
+        snowPointer.active = false;
+        snowPointer.vx = 0;
+        snowPointer.vy = 0;
+      });
+      document.addEventListener("mouseleave", () => {
+        document.body.classList.remove("is-over-tree");
+        if (snowPointer.pointerType === "mouse") {
+          snowPointer.active = false;
+          snowPointer.vx = 0;
+          snowPointer.vy = 0;
+        }
+      });
 
       if (typeof motionQuery.addEventListener === "function") {
         motionQuery.addEventListener("change", onMotionChange);
